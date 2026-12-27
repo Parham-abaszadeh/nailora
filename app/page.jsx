@@ -1,5 +1,4 @@
 import Icons from '../components/Icons';
-import Decor from '../components/Decor';
 import Header from '../components/Header';
 import Hero from '../components/Hero';
 import Features from '../components/Features';
@@ -12,7 +11,6 @@ export default function Home() {
     <>
       <Icons />
       <div className="page">
-        <Decor />
         <Header />
         <main>
           <Hero />
