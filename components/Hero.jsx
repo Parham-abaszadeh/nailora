@@ -19,8 +19,8 @@ export default function Hero() {
         <h1>سالن ناخن <b>نایلورا</b></h1>
         <p>خدمات حرفه‌ای ناخن با جدیدترین متدها<br />و آموزش تخصصی در کنار شما هستیم.</p>
         <div className="acts">
-          <a className="btn" href="#" data-soon><svg><use href="#cal" /></svg>رزرو نوبت</a>
-          <a className="btn ghost" href="#" data-soon><svg><use href="#cap" /></svg>ثبت نام دوره‌ها</a>
+          <a className="btn" href="#" data-open="book"><svg><use href="#cal" /></svg>رزرو نوبت</a>
+          <a className="btn ghost" href="#" data-open="course"><svg><use href="#cap" /></svg>ثبت نام دوره‌ها</a>
         </div>
       </div>
       <div className="photo"><img src="/images/hand.webp" alt="طراحی ناخن صورتی" fetchPriority="high" /></div>

@@ -4,7 +4,7 @@ import Hero from '../components/Hero';
 import Features from '../components/Features';
 import Cards from '../components/Cards';
 import Services from '../components/Services';
-import Toast from '../components/Toast';
+import Modals from '../components/Modals';
 
 export default function Home() {
   return (
@@ -19,7 +19,7 @@ export default function Home() {
           <Services />
         </main>
       </div>
-      <Toast />
+      <Modals />
     </>
   );
 }

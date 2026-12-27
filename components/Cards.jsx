@@ -14,7 +14,7 @@ export default function Cards() {
         <div>
           <h3>ثبت نام دوره‌های آموزشی</h3>
           <p>از مبتدی تا حرفه‌ای، با مدرک معتبر</p>
-          <a className="btn" href="#" data-soon>ثبت نام دوره ←</a>
+          <a className="btn" href="#" data-open="course">ثبت نام دوره ←</a>
         </div>
       </article>
     </section>
