@@ -1,45 +1,8 @@
 'use client';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { services, courses, times, nextDays } from '../lib/data';
-
-// نسخه نمایشی: داده‌ها فقط در مرورگر کاربر (localStorage) ذخیره می‌شوند
-const KEY = 'nailora';
-const seed = { users: [{ name: 'سارا محمدی', phone: '09123456789', pass: '1234' }], session: null, bookings: [], courses: [] };
-let cache = seed;
-let raw = null;
-
-function read() {
-  try {
-    const stored = localStorage.getItem(KEY);
-    if (stored !== raw) {
-      raw = stored;
-      cache = stored ? JSON.parse(stored) : seed;
-    }
-  } catch {}
-  return cache;
-}
-function write(patch) {
-  cache = { ...read(), ...patch };
-  try {
-    raw = JSON.stringify(cache);
-    localStorage.setItem(KEY, raw);
-  } catch {
-    raw = null;
-  }
-  window.dispatchEvent(new Event(KEY));
-}
-function subscribe(listener) {
-  window.addEventListener(KEY, listener);
-  window.addEventListener('storage', listener);
-  return () => {
-    window.removeEventListener(KEY, listener);
-    window.removeEventListener('storage', listener);
-  };
-}
-function useDb() {
-  const db = useSyncExternalStore(subscribe, read, () => seed);
-  return [db, db.users.find((u) => u.phone === db.session)];
-}
+import { api, getDb, refresh, useDb } from '../lib/client';
+import PushButton, { currentSubscription } from './PushButton';
 
 export function AccountButton() {
   const [, user] = useDb();
@@ -52,6 +15,7 @@ const Done = ({ text, label, onClick }) => (
   <div className="mb ok">
     <span className="check">✓</span>
     <h4>{text}</h4>
+    <PushButton />
     <button type="button" className="main" onClick={onClick}>{label}</button>
   </div>
 );
@@ -59,23 +23,14 @@ const Done = ({ text, label, onClick }) => (
 function Auth({ onDone }) {
   const [signup, setSignup] = useState(false);
   const [error, setError] = useState('');
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     const form = Object.fromEntries(new FormData(e.target));
-    const latin = (s) => s.replace(/[۰-۹٠-٩]/g, (d) => d.charCodeAt(0) & 15);
-    const phone = latin(form.phone).trim();
-    const pass = latin(form.pass);
-    const { users } = read();
-    if (signup) {
-      const name = form.name.trim();
-      if (!name || !/^09\d{9}$/.test(phone) || pass.length < 4) return setError('نام، شماره موبایل معتبر و رمز حداقل ۴ رقمی وارد کنید');
-      if (users.some((u) => u.phone === phone)) return setError('این شماره قبلاً ثبت شده است');
-      write({ users: [...users, { name, phone, pass }], session: phone });
-    } else {
-      if (!users.some((u) => u.phone === phone && u.pass === pass)) return setError('شماره موبایل یا رمز عبور اشتباه است');
-      write({ session: phone });
-    }
-    onDone();
+    try {
+      await api({ ...form, action: signup ? 'signup' : 'login' });
+      await refresh();
+      onDone();
+    } catch (err) { setError(err.message); }
   };
   return (
     <form className="mb" onSubmit={submit} noValidate>
@@ -89,7 +44,6 @@ function Auth({ onDone }) {
       <input name="pass" type="password" placeholder="رمز عبور" aria-label="رمز عبور" />
       {error && <p className="err" role="alert">{error}</p>}
       <button className="main">{signup ? 'ایجاد حساب و ادامه' : 'ورود به حساب'}</button>
-      {!signup && <p className="hint">تستی: <b>09123456789</b> / <b>1234</b></p>}
     </form>
   );
 }
@@ -104,12 +58,19 @@ function Booking({ db, user, notify, go }) {
   const slot = (t) => `${day.key} ${t}`;
   const when = `${day.label} – ${time}`;
 
-  const save = () => {
-    const next = 'NA-' + Math.floor(1000 + Math.random() * 9000);
-    write({ bookings: [...db.bookings, { code: next, phone: user.phone, service: services[service][0], slot: slot(time), when }] });
-    setCode(next);
-    setStep(3);
-    notify(`نوبت شما با کد ${next} ثبت شد`);
+  const save = async () => {
+    try {
+      const { code: next } = await api({ action: 'book', service, day: day.key, time });
+      await refresh();
+      setCode(next);
+      setStep(3);
+      notify(`نوبت شما با کد ${next} ثبت شد`);
+    } catch (err) {
+      notify(err.message);
+      setTime('');
+      setStep(1);
+      refresh();
+    }
   };
 
   if (step === 3) return <Done text={`نوبت شما با کد ${code} ثبت شد`} label="مشاهده در نوبت‌های من" onClick={() => go('mine')} />;
@@ -129,7 +90,7 @@ function Booking({ db, user, notify, go }) {
           </div>
           <b>ساعت</b>
           <div className="chips">
-            {times.map((t) => <Opt key={t} on={time === t} disabled={db.bookings.some((b) => b.slot === slot(t))} onClick={() => setTime(t)}>{t}</Opt>)}
+            {times.map((t) => <Opt key={t} on={time === t} disabled={db.taken.includes(slot(t))} onClick={() => setTime(t)}>{t}</Opt>)}
           </div>
         </>
       )}
@@ -153,10 +114,13 @@ function Course({ db, user, notify, close }) {
   const [done, setDone] = useState(false);
   const message = 'درخواست ثبت‌نام دوره ثبت شد';
   if (done) return <Done text={message} label="بستن" onClick={close} />;
-  const save = () => {
-    write({ courses: [...db.courses, { phone: user.phone, title: courses[selected][0] }] });
-    setDone(true);
-    notify(message);
+  const save = async () => {
+    try {
+      await api({ action: 'enroll', course: selected });
+      await refresh();
+      setDone(true);
+      notify(message);
+    } catch (err) { notify(err.message); }
   };
   return (
     <div className="mb">
@@ -169,17 +133,15 @@ function Course({ db, user, notify, close }) {
 }
 
 function Mine({ db, user, go, close }) {
-  const items = [
-    ...db.bookings.filter((b) => b.phone === user.phone).map((b) => [b.service, `${b.when} · ${b.code}`]),
-    ...db.courses.filter((c) => c.phone === user.phone).map((c) => [c.title, 'درخواست ثبت‌نام دوره']),
-  ];
+  const items = [...db.bookings, ...db.courses].map((x) => [x.title, [x.code, x.info, x.status === 'approved' ? 'تأیید شده' : 'در انتظار تأیید'].filter(Boolean).join(' · ')]);
   return (
     <div className="mb">
       <b>{user.name}</b>
       {items.map(([title, info], i) => <div className="opt" key={i}><span>{title}<small>{info}</small></span></div>)}
       {!items.length && <p className="hint">هنوز چیزی ثبت نکرده‌اید.</p>}
+      <PushButton />
       <button type="button" className="main" onClick={() => go('book')}>رزرو نوبت جدید</button>
-      <button type="button" className="link" onClick={() => { write({ session: null }); close(); }}>خروج از حساب</button>
+      <button type="button" className="link" onClick={async () => { await api({ action: 'logout', endpoint: (await currentSubscription())?.endpoint }); await refresh(); close(); }}>خروج از حساب</button>
     </div>
   );
 }
@@ -202,7 +164,8 @@ export default function Modals() {
       if (!el.dataset.open) return setToast('این بخش در مرحله بعد ساخته می‌شود');
       const target = el.dataset.open === 'account' ? 'mine' : el.dataset.open;
       setNext(target);
-      setView(read().session ? target : 'auth');
+      refresh();
+      setView(getDb().user ? target : 'auth');
     };
     document.addEventListener('click', onClick);
     return () => document.removeEventListener('click', onClick);
