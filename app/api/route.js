@@ -1,106 +1,109 @@
+import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
-import { randomInt } from 'node:crypto';
-import { ObjectId } from 'mongodb';
-import { getDb } from '../../lib/db';
-import { hash, verify, same, setSession, getSession } from '../../lib/auth';
-import { notify } from '../../lib/push';
-import { services, courses, times } from '../../lib/data';
+import { load, update } from '../../lib/store';
+import { slots, upcoming, status } from '../../lib/data';
 
-const json = (data, status = 200) => Response.json(data, { status });
-const fail = (error, status = 400) => json({ error }, status);
-const latin = (s) => String(s ?? '').replace(/[۰-۹٠-٩]/g, (d) => d.charCodeAt(0) & 15).trim();
-const newest = (col, query = {}) => col.find(query).sort({ _id: -1 }).limit(200).toArray();
-const format = new Intl.DateTimeFormat('fa-IR', { weekday: 'long', day: 'numeric', month: 'long' });
-const duplicate = { signup: 'این شماره قبلاً ثبت شده است', 'admin-signup': 'این ایمیل قبلاً ثبت شده است', book: 'این ساعت همین الان رزرو شد', enroll: 'قبلاً در این دوره ثبت‌نام کرده‌اید' };
+export const dynamic = 'force-dynamic';
+const dev = process.env.NODE_ENV !== 'production';
+const SECRET = process.env.SESSION_SECRET || (dev && 'dev-secret');
+const ADMIN = process.env.ADMIN_PASSWORD || (dev && 'admin123');
+const sign = (s) => createHmac('sha256', SECRET).update(s).digest('hex');
+const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const hash = (p, salt = randomBytes(8).toString('hex')) => `${salt}:${scryptSync(p, salt, 32).toString('hex')}`;
+const live = (x) => ['pending', 'approved'].includes(x.status);
+const need = (ok, msg = 'دسترسی ندارید') => { if (!ok) throw new Error(msg); };
+const note = (s, to, text) => s.notes.unshift({ id: randomUUID(), to, text, read: false });
 
-export async function GET(req) {
-  try {
-    const db = await getDb();
-    const bookings = db.collection('bookings'), enrolls = db.collection('courses');
-    if (new URL(req.url).searchParams.has('admin')) {
-      const admin = await getSession('admin');
-      if (!admin) return json({ admin: null });
-      return json({ admin, bookings: await newest(bookings), courses: await newest(enrolls) });
-    }
-    const phone = await getSession('user');
-    const user = phone ? await db.collection('users').findOne({ phone }, { projection: { _id: 0, name: 1, phone: 1 } }) : null;
-    const taken = (await bookings.find({}, { projection: { slot: 1 } }).toArray()).map((b) => b.slot);
-    return json({ user, taken, bookings: user ? await newest(bookings, { phone }) : [], courses: user ? await newest(enrolls, { phone }) : [] });
-  } catch (e) {
-    console.error(e);
-    return fail('خطا در ارتباط با دیتابیس', 500);
-  }
+async function who(name) {
+  const [id, exp, mac] = ((await cookies()).get(name)?.value || '').split('.');
+  return mac && +exp > Date.now() && same(mac, sign(`${name}.${id}.${exp}`)) ? id : null;
+}
+async function login(name, id) {
+  const exp = Date.now() + 7 * 864e5;
+  (await cookies()).set(name, `${id}.${exp}.${sign(`${name}.${id}.${exp}`)}`, { httpOnly: true, sameSite: 'lax', secure: !dev, maxAge: 7 * 86400 });
+}
+
+export async function GET() {
+  const s = await load();
+  const phone = await who('u');
+  const admin = await who('a');
+  const user = s.users.find((u) => u.phone === phone);
+  const taken = {}, seats = {};
+  s.bookings.filter(live).forEach((b) => { const k = `${b.day} ${b.time}`; taken[k] = (taken[k] || 0) + 1; });
+  s.enrolls.filter(live).forEach((e) => { seats[e.courseId] = (seats[e.courseId] || 0) + 1; });
+  const { services, courses, hours, closed, cap } = s;
+  return Response.json({
+    services, courses, hours, closed, cap, taken, seats,
+    user: user ? { name: user.name, phone } : null,
+    mine: user ? [...s.bookings, ...s.enrolls].filter((x) => x.phone === phone) : [],
+    notes: user ? s.notes.filter((n) => n.to === phone) : [],
+    admin: admin ? { bookings: s.bookings, enrolls: s.enrolls, notes: s.notes.filter((n) => n.to === 'admin') } : null,
+  });
 }
 
 export async function POST(req) {
-  let b = {};
   try {
-    b = await req.json();
-    const db = await getDb();
-    const col = (name) => db.collection(name);
-    const pass = latin(b.pass);
-
-    if (b.action === 'signup') {
-      const name = String(b.name ?? '').trim(), phone = latin(b.phone);
-      if (!name || !/^09\d{9}$/.test(phone) || pass.length < 4) return fail('نام، شماره موبایل معتبر و رمز حداقل ۴ رقمی وارد کنید');
-      await col('users').insertOne({ name, phone, pass: hash(pass) });
-      await setSession('user', phone);
+    need(SECRET, 'SESSION_SECRET تنظیم نشده است');
+    const b = await req.json();
+    const phone = await who('u');
+    const admin = await who('a');
+    if (b.action === 'logout') (await cookies()).delete(b.admin ? 'a' : 'u');
+    else if (b.action === 'adminLogin') {
+      need(ADMIN && same(sign(String(b.pass)), sign(ADMIN)), 'رمز اشتباه است');
+      await login('a', 'admin');
+    } else if (b.action === 'signup') {
+      const name = String(b.name || '').trim().slice(0, 60);
+      need(name && /^09\d{9}$/.test(b.phone) && String(b.pass).length >= 4, 'نام، موبایل معتبر و رمز حداقل ۴ رقمی وارد کنید');
+      await update((s) => {
+        need(!s.users.some((u) => u.phone === b.phone), 'این شماره قبلاً ثبت شده است');
+        s.users.push({ name, phone: b.phone, pass: hash(String(b.pass)) });
+      });
+      await login('u', b.phone);
     } else if (b.action === 'login') {
-      const user = await col('users').findOne({ phone: latin(b.phone) });
-      if (!user || !verify(pass, user.pass)) return fail('شماره موبایل یا رمز عبور اشتباه است', 401);
-      await setSession('user', user.phone);
-    } else if (b.action === 'admin-signup') {
-      const email = latin(b.email).toLowerCase(), code = process.env.ADMIN_SIGNUP_CODE;
-      if (!code || !same(String(b.code ?? ''), code)) return fail('کد دعوت مدیر درست نیست', 403);
-      if (!email.includes('@') || pass.length < 8) return fail('ایمیل معتبر و رمز حداقل ۸ کاراکتری وارد کنید');
-      await col('admins').insertOne({ email, pass: hash(pass) });
-      await setSession('admin', email);
-    } else if (b.action === 'admin-login') {
-      const admin = await col('admins').findOne({ email: latin(b.email).toLowerCase() });
-      if (!admin || !verify(pass, admin.pass)) return fail('ایمیل یا رمز عبور اشتباه است', 401);
-      await setSession('admin', admin.email);
-    } else if (b.action === 'logout' || b.action === 'admin-logout') {
-      const owner = b.action === 'logout' && (await getSession('user'));
-      if (owner && b.endpoint) await col('subs').deleteOne({ _id: String(b.endpoint), phone: owner });
-      (await cookies()).delete(b.action === 'logout' ? 'user' : 'admin');
-    } else if (b.action === 'approve' || b.action === 'remove') {
-      if (!(await getSession('admin'))) return fail('دوباره وارد پنل شوید', 401);
-      if (!['bookings', 'courses'].includes(b.kind) || !ObjectId.isValid(String(b.id))) return fail('درخواست نامعتبر');
-      const filter = { _id: new ObjectId(String(b.id)) };
-      if (b.action === 'remove') await col(b.kind).deleteOne(filter);
-      else {
-        const item = await col(b.kind).findOneAndUpdate({ ...filter, status: 'pending' }, { $set: { status: 'approved' } }, { returnDocument: 'after' });
-        if (!item) return fail('این مورد قبلاً تأیید یا حذف شده است', 409);
-        const sent = await notify(db, item.phone, b.kind === 'bookings' ? 'نوبت شما تأیید شد' : 'ثبت‌نام شما تأیید شد', `${item.title} · ${item.info}`);
-        return json({ sent });
+      const u = (await load()).users.find((x) => x.phone === b.phone);
+      need(u && same(hash(String(b.pass), u.pass.split(':')[0]), u.pass), 'شماره موبایل یا رمز عبور اشتباه است');
+      await login('u', u.phone);
+    } else await update((s) => {
+      if (b.action === 'read') {
+        const to = b.admin ? admin : phone;
+        s.notes.forEach((n) => { if (n.to === to) n.read = true; });
+      } else if (b.action === 'settings') {
+        need(admin);
+        const { services, courses, hours, closed, cap } = b;
+        need([services, courses, hours, closed].every(Array.isArray) && hours.length === 7 && cap >= 1, 'اطلاعات نامعتبر است');
+        Object.assign(s, { services, courses, hours, closed, cap });
+      } else if (b.action === 'status') {
+        const item = [...s.bookings, ...s.enrolls].find((x) => x.id === b.id);
+        need(item && live(item), 'این مورد قبلاً بسته شده است');
+        const own = item.phone === phone && b.status === 'canceled';
+        need(own || (admin && ['approved', 'rejected'].includes(b.status)));
+        item.status = b.status;
+        note(s, own ? 'admin' : item.phone, `${item.title}${own ? ` (${item.name})` : ''}: ${status[b.status]}`);
+      } else {
+        const u = s.users.find((x) => x.phone === phone);
+        need(u, 'ابتدا وارد شوید');
+        let list, data;
+        if (b.action === 'book') {
+          const sv = s.services.find((x) => x.id === b.serviceId && x.active);
+          need(sv && upcoming(30).includes(b.day) && slots(s, b.day).includes(b.time), 'این زمان در دسترس نیست');
+          need(s.bookings.filter((x) => live(x) && x.day === b.day && x.time === b.time).length < s.cap, 'این زمان پر شده است');
+          [list, data] = [s.bookings, { title: sv.name, price: sv.price, day: b.day, time: b.time }];
+        } else {
+          need(b.action === 'enroll');
+          const c = s.courses.find((x) => x.id === b.courseId && x.active);
+          need(c, 'دوره در دسترس نیست');
+          const joined = s.enrolls.filter((x) => live(x) && x.courseId === c.id);
+          need(!joined.some((x) => x.phone === phone), 'قبلاً ثبت‌نام کرده‌اید');
+          need(joined.length < c.capacity, 'ظرفیت تکمیل است');
+          [list, data] = [s.enrolls, { title: c.name, price: c.price, courseId: c.id }];
+        }
+        list.unshift({ id: randomUUID(), phone, name: u.name, status: 'pending', ...data });
+        note(s, 'admin', `درخواست جدید از ${u.name}: ${data.title}`);
+        note(s, phone, `${data.title}: ${status.pending}`);
       }
-    } else {
-      const phone = await getSession('user');
-      const user = phone && (await col('users').findOne({ phone }));
-      if (!user) return fail('ابتدا وارد حساب شوید', 401);
-      const base = { phone, name: user.name, status: 'pending' };
-      if (b.action === 'subscribe') {
-        const { endpoint, keys } = b.sub ?? {};
-        if (!String(endpoint).startsWith('https://') || !keys?.p256dh || !keys?.auth) return fail('درخواست نامعتبر');
-        const value = { endpoint: String(endpoint), keys: { p256dh: String(keys.p256dh), auth: String(keys.auth) } };
-        await col('subs').updateOne({ _id: value.endpoint }, { $set: { phone, sub: value } }, { upsert: true });
-        return json({ ok: true });
-      }
-      if (b.action === 'book') {
-        const service = services[Number(b.service)], day = new Date(String(b.day)), gap = day - Date.now();
-        if (!service || !times.includes(b.time) || day.toDateString() !== b.day || day.getDay() === 5 || !(gap > -864e5 && gap < 12 * 864e5)) return fail('زمان یا خدمت نامعتبر است');
-        const code = 'NA-' + randomInt(1000, 10000);
-        await col('bookings').insertOne({ ...base, code, title: service[0], info: `${format.format(day)} – ${b.time}`, slot: `${b.day} ${b.time}` });
-        return json({ code });
-      }
-      const course = b.action === 'enroll' && courses[Number(b.course)];
-      if (!course) return fail('درخواست نامعتبر');
-      await col('courses').insertOne({ ...base, title: course[0], info: course[1] });
-    }
-    return json({ ok: true });
+    });
+    return Response.json({ ok: true });
   } catch (e) {
-    if (e.code === 11000) return fail(duplicate[b.action], 409);
-    console.error(e);
-    return fail('خطای سرور', 500);
+    return Response.json({ error: e.message }, { status: 400 });
   }
 }

@@ -1,84 +1,119 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { api } from '../../lib/client';
+import { useDb, api } from '../../lib/client';
+import { money, label, status, weekdays, upcoming } from '../../lib/data';
 
-const tabs = [['bookings', 'نوبت‌های رزرو شده'], ['courses', 'هنرجویان دوره‌ها']];
+const tabs = ['رزروها', 'دوره‌جویان', 'خدمات', 'دوره‌ها', 'ساعت کاری', 'اعلان‌ها'];
+const cols = {
+  services: [['name', 'نام'], ['minutes', 'مدت (دقیقه)', 'number'], ['price', 'قیمت (تومان)', 'number']],
+  courses: [['name', 'عنوان'], ['sessions', 'تعداد جلسات', 'number'], ['capacity', 'ظرفیت', 'number'], ['price', 'هزینه (تومان)', 'number'], ['start', 'تاریخ شروع'], ['info', 'توضیحات']],
+};
+
+function Editor({ list, fields, onChange }) {
+  const set = (i, k, v) => onChange(list.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  return (
+    <>
+      {list.map((x, i) => (
+        <div className="box row" key={x.id}>
+          {fields.map(([k, title, type]) => (
+            <label key={k}>{title}<input type={type || 'text'} min="0" value={x[k] ?? ''} onChange={(e) => set(i, k, type ? +e.target.value : e.target.value)} /></label>
+          ))}
+          <label>فعال<input type="checkbox" checked={x.active} onChange={(e) => set(i, 'active', e.target.checked)} /></label>
+          <button onClick={() => confirm('حذف شود؟') && onChange(list.filter((_, j) => j !== i))}>حذف</button>
+        </div>
+      ))}
+      <button onClick={() => onChange([...list, { id: Date.now().toString(36), name: '', price: 0, minutes: 60, sessions: 1, capacity: 10, active: true }])}>افزودن مورد جدید</button>
+    </>
+  );
+}
 
 export default function Admin() {
-  const [data, setData] = useState(null);
-  const [tab, setTab] = useState('bookings');
-  const [signup, setSignup] = useState(false);
-  const [error, setError] = useState('');
+  const [db] = useDb();
+  const [tab, setTab] = useState(0);
+  const [draft, setDraft] = useState(null);
+  const [filter, setFilter] = useState('');
+  const [query, setQuery] = useState('');
+  const [msg, setMsg] = useState('');
+  const run = (action, data, ok = '') => api(action, data).then(() => setMsg(ok), (e) => setMsg(e.message));
 
-  const [info, setInfo] = useState('');
-
-  const load = () => api(null, '?admin').then(setData).catch((e) => setError(e.message));
   useEffect(() => {
-    load();
-    const timer = setInterval(load, 30000);
-    return () => clearInterval(timer);
-  }, []);
-  const run = async (body) => {
-    setError('');
-    setInfo('');
-    try {
-      const res = await api(body);
-      if (body.action === 'approve') setInfo(res.sent ? 'تأیید شد و اعلان برای مشتری ارسال شد.' : 'تأیید شد، ولی اعلان ارسال نشد. از واتساپ خبر دهید.');
-    } catch (e) { setError(e.message); }
-    await load();
-  };
-  const alert = error && <p className="err" role="alert">{error}</p>;
+    if (!db.admin || draft) return;
+    const { services, courses, hours, closed, cap } = db;
+    setDraft({ services, courses, hours, closed, cap });
+  }, [db, draft]);
 
-  if (!data) return <main className="admin">{alert || <p>در حال بارگذاری…</p>}</main>;
-
-  if (!data.admin) return (
-    <main className="admin login">
-      <form className="box mb" onSubmit={(e) => { e.preventDefault(); run({ ...Object.fromEntries(new FormData(e.target)), action: signup ? 'admin-signup' : 'admin-login' }); }}>
-        <h3>پنل مدیریت سالن نایلورا</h3>
-        <div className="tabs">
-          {['ورود ادمین', 'ثبت نام ادمین'].map((label, i) => (
-            <button type="button" key={label} aria-pressed={signup === !!i} onClick={() => { setSignup(!!i); setError(''); }}>{label}</button>
-          ))}
-        </div>
-        <input name="email" type="email" placeholder="ایمیل" aria-label="ایمیل" autoComplete="email" required />
-        <input name="pass" type="password" placeholder="رمز عبور" aria-label="رمز عبور" required />
-        {signup && <input name="code" type="password" placeholder="کد دعوت مدیر" aria-label="کد دعوت مدیر" required />}
-        {alert}
-        <button className="main dark">{signup ? 'ساخت حساب مدیر' : 'ورود به داشبورد'}</button>
-      </form>
-    </main>
+  if (!db.admin || !draft) return (
+    <form className="adm" onSubmit={(e) => { e.preventDefault(); run('adminLogin', { pass: e.target.pass.value }); }}>
+      <h2>ورود مدیر سالن</h2>
+      <input name="pass" type="password" placeholder="رمز مدیر" aria-label="رمز مدیر" />
+      <button className="save">ورود</button>
+      <p role="alert">{msg}</p>
+    </form>
   );
 
+  const set = (k, v) => { setDraft({ ...draft, [k]: v }); setMsg('تغییرات هنوز ذخیره نشده'); };
+  const { bookings, enrolls, notes } = db.admin;
+  const unread = notes.filter((n) => !n.read).length;
+  const all = [...bookings, ...enrolls];
+  const income = all.filter((x) => x.status === 'approved').reduce((sum, x) => sum + x.price, 0);
+  const rows = (tab === 0 ? bookings : enrolls).filter((r) => (!filter || r.status === filter) && `${r.name} ${r.phone}`.includes(query));
+  if (tab === 0) rows.sort((a, b) => `${a.day} ${a.time}`.localeCompare(`${b.day} ${b.time}`, 'fa'));
+
   return (
-    <main className="admin">
-      <div className="bar">
-        <h3>پنل مدیریت</h3>
-        <button type="button" className="btn ghost" onClick={() => run({ action: 'admin-logout' })}>خروج</button>
+    <main className="adm">
+      <div className="row"><h2>پنل مدیریت نایلورا</h2><button onClick={() => run('logout', { admin: true })}>خروج</button></div>
+      <div className="box row">
+        <span>در انتظار تأیید: <b>{all.filter((x) => x.status === 'pending').length.toLocaleString('fa-IR')}</b></span>
+        <span>جمع مبلغ تأییدشده‌ها: <b>{money(income)}</b></span>
       </div>
-      <div className="tabs">
-        {tabs.map(([key, label]) => (
-          <button type="button" key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label} ({data[key].length})</button>
+      <div className="row">
+        {tabs.map((t, i) => (
+          <button key={t} aria-pressed={tab === i} onClick={() => { setTab(i); if (i === 5) run('read', { admin: true }); }}>
+            {t}{i === 5 && unread > 0 && ` (${unread.toLocaleString('fa-IR')})`}
+          </button>
         ))}
       </div>
-      {alert}
-      {info && <p className="hint" role="status">{info}</p>}
-      {!data[tab].length && <p className="hint">هنوز موردی ثبت نشده است.</p>}
-      {data[tab].map((item) => {
-        const done = item.status === 'approved';
-        const text = encodeURIComponent(`${item.name} عزیز، ${tab === 'bookings' ? `نوبت ${item.title} در ${item.info}` : `ثبت‌نام شما در ${item.title}`}${done ? ' تأیید شد.' : ' دریافت شد.'} سالن نایلورا`);
-        return (
-          <article className="box row" key={item._id}>
-            <p>{item.code && <em dir="ltr">{item.code}</em>}<b>{item.name}</b><mark className={done ? 'ok' : ''}>{done ? 'تأیید شده' : 'در انتظار تأیید'}</mark></p>
-            <p>{item.title} · {item.info}</p>
-            <p dir="ltr">{item.phone}</p>
-            <div>
-              {!done && <button type="button" className="btn" onClick={() => run({ action: 'approve', kind: tab, id: item._id })}>تأیید و ارسال اعلان</button>}
-              <a className="btn wa" href={`https://wa.me/98${item.phone.slice(1)}?text=${text}`} target="_blank" rel="noreferrer">واتساپ</a>
-              <button type="button" className="link" onClick={() => window.confirm('این مورد حذف شود؟') && run({ action: 'remove', kind: tab, id: item._id })}>حذف</button>
+      {tab < 2 && (
+        <>
+          <div className="row">
+            <input placeholder="جستجوی نام یا موبایل" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="وضعیت">
+              <option value="">همه وضعیت‌ها</option>
+              {Object.entries(status).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </div>
+          {rows.map((r) => (
+            <div className="box row" key={r.id}>
+              <b>{r.title}</b><span>{r.name}</span><a href={`tel:${r.phone}`}>{r.phone}</a>
+              {r.day && <span>{label(r.day)}، {r.time}</span>}
+              <span>{money(r.price)}</span><em>{status[r.status]}</em>
+              {r.status === 'pending' && <button className="save" onClick={() => run('status', { id: r.id, status: 'approved' })}>تأیید</button>}
+              {['pending', 'approved'].includes(r.status) && <button onClick={() => confirm('رد شود؟') && run('status', { id: r.id, status: 'rejected' })}>رد</button>}
             </div>
-          </article>
-        );
-      })}
+          ))}
+          {!rows.length && <p>موردی نیست.</p>}
+        </>
+      )}
+      {tab === 2 && <Editor list={draft.services} fields={cols.services} onChange={(v) => set('services', v)} />}
+      {tab === 3 && <Editor list={draft.courses} fields={cols.courses} onChange={(v) => set('courses', v)} />}
+      {tab === 4 && (
+        <>
+          <p>ساعت‌های قابل رزرو هر روز را با ویرگول جدا کنید. خالی یعنی تعطیل.</p>
+          {[6, 0, 1, 2, 3, 4, 5].map((i) => (
+            <label key={i}>{weekdays[i]}<input value={draft.hours[i]} placeholder="تعطیل" onChange={(e) => set('hours', draft.hours.map((h, j) => (j === i ? e.target.value : h)))} /></label>
+          ))}
+          <label>تعداد رزرو هم‌زمان در هر ساعت<input type="number" min="1" value={draft.cap} onChange={(e) => set('cap', +e.target.value)} /></label>
+          <p>تعطیلی خاص (روی روز بزنید):</p>
+          <div className="row">
+            {upcoming(30).map((d) => (
+              <button key={d} aria-pressed={draft.closed.includes(d)} onClick={() => set('closed', draft.closed.includes(d) ? draft.closed.filter((x) => x !== d) : [...draft.closed, d])}>{label(d)}</button>
+            ))}
+          </div>
+        </>
+      )}
+      {tab > 1 && tab < 5 && <button className="save" onClick={() => run('settings', draft, 'ذخیره شد')}>ذخیره تغییرات</button>}
+      {tab === 5 && notes.map((n) => <div className="box" key={n.id}>{n.text}</div>)}
+      <p role="status">{msg}</p>
     </main>
   );
 }
