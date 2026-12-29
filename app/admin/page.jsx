@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { useDb, api } from '../../lib/client';
+import { useDb, api, getDb } from '../../lib/client';
 import { money, label, status, weekdays, upcoming } from '../../lib/data';
 
 const tabs = ['رزروها', 'دوره‌جویان', 'خدمات', 'دوره‌ها', 'ساعت کاری', 'اعلان‌ها'];
@@ -27,6 +27,39 @@ function Editor({ list, fields, onChange }) {
   );
 }
 
+function Login({ db }) {
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [show, setShow] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    const pass = e.target.elements.pass.value;
+    if (!pass) return setMsg('رمز مدیر را وارد کنید');
+    setBusy(true);
+    setMsg('');
+    try {
+      await api('adminLogin', { pass });
+      if (!getDb().admin && !getDb().error) setMsg('رمز درست بود ولی مرورگر کوکی را ذخیره نکرد. کوکی‌ها را فعال کنید');
+    } catch (x) {
+      setMsg(x.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="adm" onSubmit={submit} method="post" noValidate>
+      <h2>ورود مدیر سالن</h2>
+      <input name="pass" type={show ? 'text' : 'password'} dir="ltr" placeholder="رمز مدیر" aria-label="رمز مدیر" autoComplete="current-password" autoCapitalize="none" spellCheck={false} />
+      <label className="show"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} />نمایش رمز</label>
+      <button className="save" disabled={!db.ready || busy}>{!db.ready ? 'در حال بارگذاری…' : busy ? 'در حال ورود…' : 'ورود'}</button>
+      {(msg || db.error) && <p className="err" role="alert">{msg || db.error}</p>}
+      {db.error && <p className="hint">مدیر سایت: MONGODB_URI، دسترسی IP در MongoDB Atlas و لاگ سرور را بررسی کنید.</p>}
+    </form>
+  );
+}
+
 export default function Admin() {
   const [db] = useDb();
   const [tab, setTab] = useState(0);
@@ -42,14 +75,7 @@ export default function Admin() {
     setDraft({ services, courses, hours, closed, cap });
   }, [db, draft]);
 
-  if (!db.admin || !draft) return (
-    <form className="adm" onSubmit={(e) => { e.preventDefault(); run('adminLogin', { pass: e.target.pass.value }); }}>
-      <h2>ورود مدیر سالن</h2>
-      <input name="pass" type="password" placeholder="رمز مدیر" aria-label="رمز مدیر" />
-      <button className="save">ورود</button>
-      <p role="alert">{msg}</p>
-    </form>
-  );
+  if (!db.admin || !draft) return <Login db={db} />;
 
   const set = (k, v) => { setDraft({ ...draft, [k]: v }); setMsg('تغییرات هنوز ذخیره نشده'); };
   const { bookings, enrolls, notes } = db.admin;
@@ -61,7 +87,7 @@ export default function Admin() {
 
   return (
     <main className="adm">
-      <div className="row"><h2>پنل مدیریت نایلورا</h2><button onClick={() => run('logout', { admin: true })}>خروج</button></div>
+      <div className="row"><h2>پنل مدیریت نایلورا</h2><button onClick={() => run('logout', { admin: true }).then(() => { setDraft(null); setMsg(''); })}>خروج</button></div>
       <div className="box row">
         <span>در انتظار تأیید: <b>{all.filter((x) => x.status === 'pending').length.toLocaleString('fa-IR')}</b></span>
         <span>جمع مبلغ تأییدشده‌ها: <b>{money(income)}</b></span>
@@ -113,7 +139,7 @@ export default function Admin() {
       )}
       {tab > 1 && tab < 5 && <button className="save" onClick={() => run('settings', draft, 'ذخیره شد')}>ذخیره تغییرات</button>}
       {tab === 5 && notes.map((n) => <div className="box" key={n.id}>{n.text}</div>)}
-      <p role="status">{msg}</p>
+      <p role="status">{msg || db.error}</p>
     </main>
   );
 }

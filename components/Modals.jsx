@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { money, label, status, upcoming, slots } from '../lib/data';
 import { useDb, api, getDb } from '../lib/client';
+import { latin, normalizePhone, cleanName, checkLogin, checkSignup, MIN_PASS } from '../lib/validate';
 
 export function AccountButton() {
   const [db, user] = useDb();
@@ -21,29 +22,62 @@ const Done = ({ text, label, onClick }) => (
 
 function Auth({ onDone }) {
   const [signup, setSignup] = useState(false);
-  const [error, setError] = useState('');
-  const submit = (e) => {
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [show, setShow] = useState(false);
+  const switchTo = (v) => { setSignup(v); setError(null); };
+  const invalid = (field) => error?.field === field;
+
+  const submit = async (e) => {
     e.preventDefault();
-    const form = Object.fromEntries(new FormData(e.target));
-    const latin = (s) => s.replace(/[۰-۹٠-٩]/g, (d) => d.charCodeAt(0) & 15);
-    const phone = latin(form.phone).trim();
-    const pass = latin(form.pass);
-    api(signup ? 'signup' : 'login', { name: form.name, phone, pass }).then(onDone, (x) => setError(x.message));
+    if (busy) return;
+    const form = e.target;
+    const raw = Object.fromEntries(new FormData(form));
+    const data = { phone: normalizePhone(raw.phone), pass: latin(raw.pass), ...(signup && { name: cleanName(raw.name) }) };
+    const bad = signup ? checkSignup(data) : checkLogin(data);
+    if (bad) { setError(bad); form.elements[bad.field].focus(); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      await api(signup ? 'signup' : 'login', data);
+      if (!getDb().user) throw new Error(getDb().error || 'مرورگر نشست را ذخیره نکرد. کوکی‌ها را فعال کنید و دوباره وارد شوید');
+      onDone();
+    } catch (x) {
+      setError({ message: x.message, field: x.field, code: x.code });
+    } finally {
+      setBusy(false);
+    }
   };
+
   return (
-    <form className="mb" onSubmit={submit} noValidate>
+    <form className="mb" onSubmit={submit} onInput={() => setError(null)} method="post" noValidate>
       <div className="tabs">
         {['ورود مشتری', 'ثبت نام مشتری'].map((label, i) => (
-          <button type="button" key={label} aria-pressed={signup === !!i} onClick={() => { setSignup(!!i); setError(''); }}>{label}</button>
+          <button type="button" key={label} aria-pressed={signup === !!i} onClick={() => switchTo(!!i)}>{label}</button>
         ))}
       </div>
-      {signup && <input name="name" placeholder="نام و نام خانوادگی" aria-label="نام و نام خانوادگی" autoComplete="name" />}
-      <input name="phone" type="tel" placeholder="09123456789" aria-label="شماره موبایل" autoComplete="tel" />
-      <input name="pass" type="password" placeholder="رمز عبور" aria-label="رمز عبور" />
-      {error && <p className="err" role="alert">{error}</p>}
-      <button className="main">{signup ? 'ایجاد حساب و ادامه' : 'ورود به حساب'}</button>
+      {signup && <input name="name" placeholder="نام و نام خانوادگی" aria-label="نام و نام خانوادگی" autoComplete="name" maxLength={60} aria-invalid={invalid('name')} />}
+      <input name="phone" type="tel" inputMode="tel" dir="ltr" placeholder="09123456789" aria-label="شماره موبایل" autoComplete="tel" aria-invalid={invalid('phone')} />
+      <input name="pass" type={show ? 'text' : 'password'} placeholder={signup ? `رمز عبور (حداقل ${MIN_PASS.toLocaleString('fa-IR')} کاراکتر)` : 'رمز عبور'} aria-label="رمز عبور" autoComplete={signup ? 'new-password' : 'current-password'} autoCapitalize="none" spellCheck={false} aria-invalid={invalid('pass')} />
+      <label className="show"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} />نمایش رمز</label>
+      {error && <p className="err" role="alert">{error.message}</p>}
+      {error?.code === 'exists' && <button type="button" className="link" onClick={() => switchTo(false)}>ورود با همین شماره</button>}
+      <button className="main" disabled={busy}>{busy ? 'لطفاً صبر کنید…' : signup ? 'ایجاد حساب و ادامه' : 'ورود به حساب'}</button>
     </form>
   );
+}
+
+// جلوگیری از ارسال دوباره با دو بار کلیک
+function useOnce() {
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const run = async (job) => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    try { await job(); } finally { running.current = false; setBusy(false); }
+  };
+  return [busy, run];
 }
 
 function Booking({ db, user, go }) {
@@ -52,9 +86,10 @@ function Booking({ db, user, go }) {
   const [day, setDay] = useState('');
   const [time, setTime] = useState('');
   const [error, setError] = useState('');
+  const [busy, once] = useOnce();
   const service = db.services.find((s) => s.id === picked);
   const days = upcoming(30).filter((d) => slots(db, d).length).slice(0, 10);
-  const save = () => api('book', { serviceId: picked, day, time }).then(() => setStep(3), (e) => setError(e.message));
+  const save = () => once(() => api('book', { serviceId: picked, day, time }).then(() => setStep(3), (e) => setError(e.message)));
 
   if (step === 3) return <Done text="درخواست نوبت ثبت شد و منتظر تأیید سالن است" label="مشاهده در نوبت‌های من" onClick={() => go('mine')} />;
 
@@ -85,7 +120,7 @@ function Booking({ db, user, go }) {
         </div>
       )}
       {error && <p className="err" role="alert">{error}</p>}
-      <button type="button" className={step === 2 ? 'main dark' : 'main'} disabled={(step === 0 && !service) || (step === 1 && !time)} onClick={() => (step === 2 ? save() : setStep(step + 1))}>
+      <button type="button" className={step === 2 ? 'main dark' : 'main'} disabled={busy || (step === 0 && !service) || (step === 1 && !time)} onClick={() => (step === 2 ? save() : setStep(step + 1))}>
         {step === 2 ? 'ثبت نهایی نوبت' : 'ادامه'}
       </button>
       {step > 0 && <button type="button" className="link" onClick={() => { setError(''); setStep(step - 1); }}>بازگشت</button>}
@@ -97,16 +132,30 @@ function Course({ db, close }) {
   const [picked, setPicked] = useState('');
   const [done, setDone] = useState(false);
   const [error, setError] = useState('');
+  const [busy, once] = useOnce();
   if (done) return <Done text="درخواست ثبت‌نام ثبت شد و منتظر تأیید است" label="بستن" onClick={close} />;
+  const courses = db.courses.filter((c) => c.active).map((c) => ({
+    ...c,
+    left: Math.max(0, c.capacity - (db.seats[c.id] || 0)),
+    joined: db.mine.some((x) => x.courseId === c.id && ['pending', 'approved'].includes(x.status)),
+  }));
+  const chosen = courses.find((c) => c.id === picked && !c.joined && c.left > 0);
+  const enroll = () => once(() => api('enroll', { courseId: picked }).then(() => setDone(true), (e) => setError(e.message)));
   return (
     <div className="mb">
-      {db.courses.filter((c) => c.active).map((c) => (
-        <Opt key={c.id} on={picked === c.id} disabled={db.seats[c.id] >= c.capacity} onClick={() => setPicked(c.id)}>
-          <span>{c.name}<small>{c.sessions.toLocaleString('fa-IR')} جلسه، {money(c.price)}</small><small>{c.info} {c.start && `شروع: ${c.start}`}</small></span>
+      {courses.map((c) => (
+        <Opt key={c.id} on={chosen?.id === c.id} disabled={c.joined || !c.left} data-joined={c.joined || undefined} onClick={() => { setPicked(c.id); setError(''); }}>
+          <span>
+            {c.name}
+            <small>{c.sessions.toLocaleString('fa-IR')} جلسه، {money(c.price)}</small>
+            <small>{c.info} {c.start && `شروع: ${c.start}`}</small>
+            <small>{c.joined ? '✓ قبلاً ثبت‌نام کرده‌اید' : c.left ? `${c.left.toLocaleString('fa-IR')} جای خالی` : 'ظرفیت تکمیل است'}</small>
+          </span>
         </Opt>
       ))}
+      {!courses.length && <p className="hint">در حال حاضر دوره‌ای برای ثبت‌نام نیست.</p>}
       {error && <p className="err" role="alert">{error}</p>}
-      <button type="button" className="main" disabled={!picked} onClick={() => api('enroll', { courseId: picked }).then(() => setDone(true), (e) => setError(e.message))}>تأیید ثبت‌نام</button>
+      <button type="button" className="main" disabled={!chosen || busy} onClick={enroll}>{busy ? 'در حال ثبت…' : 'تأیید ثبت‌نام'}</button>
     </div>
   );
 }

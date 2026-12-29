@@ -91,3 +91,10 @@ form.adm{max-width:380px;margin:14vh auto;padding:32px 24px;background:#fff;bord
 .adm button{font:inherit;padding:9px 16px;border:1px solid var(--line);border-radius:30px;background:#fff;color:#a92f68;cursor:pointer}
 .adm button[aria-pressed=true],.adm button.save{background:var(--pink);border-color:var(--pink);color:#fff}
 .adm em{font-style:normal;font-size:13px;background:#fde3ee;color:#a92f68;padding:4px 12px;border-radius:20px}
+
+/* فرم‌های ورود و ثبت‌نام */
+.mb .show,.adm label.show{display:flex;flex:none;align-items:center;gap:8px;font-size:13px;color:#7d6a75;cursor:pointer}
+.mb .show input,.adm .show input{width:auto;margin:0;padding:0;accent-color:var(--pink)}
+.mb input[aria-invalid=true]{border-color:#c0264f}
+.main:disabled,.adm button:disabled{opacity:.45;cursor:default}
+.opt[data-joined]:disabled{opacity:.75;text-decoration:none}
