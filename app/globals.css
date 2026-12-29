@@ -74,10 +74,20 @@ dialog::backdrop{background:#2a1f2699;backdrop-filter:blur(8px)}
 .hint{padding:12px;border:1px solid #f1dde6;border-radius:16px;text-align:center;font-size:13px;color:#7d6a75}.err{font-size:13px;color:#c0264f}
 
 /* پنل مدیر */
-.adm{max-width:960px;margin:0 auto;padding:16px;display:grid;gap:12px;color:#3b2030}
+.adm{max-width:960px;margin:0 auto;padding:20px 16px;display:grid;gap:16px}
+.adm h2{justify-content:center;font-size:22px}.adm h2:before,.adm h2:after{display:none}
+form.adm{max-width:380px;margin:14vh auto;padding:32px 24px;background:#fff;border-radius:24px;box-shadow:var(--shadow);text-align:center}
 .adm .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.adm .box{background:#fff;border:1px solid #f1d5e2;border-radius:12px;padding:12px}
-.adm input,.adm select{font:inherit;padding:8px;border:1px solid #ddc3cf;border-radius:8px;min-width:0}
-.adm label{display:grid;gap:4px;font-size:13px}
-.adm button{font:inherit;padding:8px 14px;border:1px solid #a52a60;border-radius:8px;background:#fff;color:#a52a60;cursor:pointer}
-.adm button[aria-pressed=true],.adm button.save{background:#a52a60;color:#fff}
+.adm>.row:first-child{justify-content:space-between;background:var(--ink);color:#fff;padding:14px 20px;border-radius:20px}
+.adm>.row:first-child button{background:none;color:#fff;border-color:#fff6}
+.adm .box{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 4px 16px #b0507a14}
+.adm>.box:nth-child(2){justify-content:space-around}
+.adm>.box:nth-child(2) span{display:grid;text-align:center}.adm>.box:nth-child(2) b{font-size:24px;color:var(--pink)}
+.adm>.row:nth-child(3){background:#fff;border:1px solid var(--line);border-radius:22px;padding:6px;gap:4px}
+.adm>.row:nth-child(3) button{flex:1;border:0;white-space:nowrap}
+.adm input,.adm select{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#fff;color:inherit;min-width:0}
+.adm .row>input{flex:1}
+.adm label{display:grid;gap:4px;font-size:13px;flex:1 1 150px}.adm label:has([type=checkbox]){flex:0;justify-items:center}
+.adm button{font:inherit;padding:9px 16px;border:1px solid var(--line);border-radius:30px;background:#fff;color:#a92f68;cursor:pointer}
+.adm button[aria-pressed=true],.adm button.save{background:var(--pink);border-color:var(--pink);color:#fff}
+.adm em{font-style:normal;font-size:13px;background:#fde3ee;color:#a92f68;padding:4px 12px;border-radius:20px}
