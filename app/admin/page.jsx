@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { useDb, api, getDb } from '../../lib/client';
+import { useDb, api } from '../../lib/client';
+import AuthForm from '../../components/AuthForm';
 import { money, label, status, weekdays, upcoming } from '../../lib/data';
 
 const tabs = ['رزروها', 'دوره‌جویان', 'خدمات', 'دوره‌ها', 'ساعت کاری', 'اعلان‌ها'];
@@ -28,35 +29,12 @@ function Editor({ list, fields, onChange }) {
 }
 
 function Login({ db }) {
-  const [msg, setMsg] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [show, setShow] = useState(false);
-
-  const submit = async (e) => {
-    e.preventDefault();
-    const pass = e.target.elements.pass.value;
-    if (!pass) return setMsg('رمز مدیر را وارد کنید');
-    setBusy(true);
-    setMsg('');
-    try {
-      await api('adminLogin', { pass });
-      if (!getDb().admin && !getDb().error) setMsg('رمز درست بود ولی مرورگر کوکی را ذخیره نکرد. کوکی‌ها را فعال کنید');
-    } catch (x) {
-      setMsg(x.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
-    <form className="adm" onSubmit={submit} method="post" noValidate>
+    <main className="authcard">
       <h2>ورود مدیر سالن</h2>
-      <input name="pass" type={show ? 'text' : 'password'} dir="ltr" placeholder="رمز مدیر" aria-label="رمز مدیر" autoComplete="current-password" autoCapitalize="none" spellCheck={false} />
-      <label className="show"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} />نمایش رمز</label>
-      <button className="save" disabled={!db.ready || busy}>{!db.ready ? 'در حال بارگذاری…' : busy ? 'در حال ورود…' : 'ورود'}</button>
-      {(msg || db.error) && <p className="err" role="alert">{msg || db.error}</p>}
-      {db.error && <p className="hint">مدیر سایت: MONGODB_URI، دسترسی IP در MongoDB Atlas و لاگ سرور را بررسی کنید.</p>}
-    </form>
+      {db.ready ? <AuthForm role="admin" /> : <p className="hint">در حال بارگذاری…</p>}
+      {db.error && <p className="err" role="alert">{db.error}</p>}
+    </main>
   );
 }
 
@@ -87,7 +65,7 @@ export default function Admin() {
 
   return (
     <main className="adm">
-      <div className="row"><h2>پنل مدیریت نایلورا</h2><button onClick={() => run('logout', { admin: true }).then(() => { setDraft(null); setMsg(''); })}>خروج</button></div>
+      <div className="row"><h2>پنل مدیریت نایلورا</h2><span>{db.admin.me.name}</span><button onClick={() => run('logout', { role: 'admin' }).then(() => { setDraft(null); setMsg(''); })}>خروج</button></div>
       <div className="box row">
         <span>در انتظار تأیید: <b>{all.filter((x) => x.status === 'pending').length.toLocaleString('fa-IR')}</b></span>
         <span>جمع مبلغ تأییدشده‌ها: <b>{money(income)}</b></span>

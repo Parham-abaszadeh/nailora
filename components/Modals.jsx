@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { money, label, status, upcoming, slots } from '../lib/data';
 import { useDb, api, getDb } from '../lib/client';
-import { latin, normalizePhone, cleanName, checkLogin, checkSignup, MIN_PASS } from '../lib/validate';
+import AuthForm from './AuthForm';
 
 export function AccountButton() {
   const [db, user] = useDb();
@@ -19,53 +19,6 @@ const Done = ({ text, label, onClick }) => (
     <button type="button" className="main" onClick={onClick}>{label}</button>
   </div>
 );
-
-function Auth({ onDone }) {
-  const [signup, setSignup] = useState(false);
-  const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [show, setShow] = useState(false);
-  const switchTo = (v) => { setSignup(v); setError(null); };
-  const invalid = (field) => error?.field === field;
-
-  const submit = async (e) => {
-    e.preventDefault();
-    if (busy) return;
-    const form = e.target;
-    const raw = Object.fromEntries(new FormData(form));
-    const data = { phone: normalizePhone(raw.phone), pass: latin(raw.pass), ...(signup && { name: cleanName(raw.name) }) };
-    const bad = signup ? checkSignup(data) : checkLogin(data);
-    if (bad) { setError(bad); form.elements[bad.field].focus(); return; }
-    setBusy(true);
-    setError(null);
-    try {
-      await api(signup ? 'signup' : 'login', data);
-      if (!getDb().user) throw new Error(getDb().error || 'مرورگر نشست را ذخیره نکرد. کوکی‌ها را فعال کنید و دوباره وارد شوید');
-      onDone();
-    } catch (x) {
-      setError({ message: x.message, field: x.field, code: x.code });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form className="mb" onSubmit={submit} onInput={() => setError(null)} method="post" noValidate>
-      <div className="tabs">
-        {['ورود مشتری', 'ثبت نام مشتری'].map((label, i) => (
-          <button type="button" key={label} aria-pressed={signup === !!i} onClick={() => switchTo(!!i)}>{label}</button>
-        ))}
-      </div>
-      {signup && <input name="name" placeholder="نام و نام خانوادگی" aria-label="نام و نام خانوادگی" autoComplete="name" maxLength={60} aria-invalid={invalid('name')} />}
-      <input name="phone" type="tel" inputMode="tel" dir="ltr" placeholder="09123456789" aria-label="شماره موبایل" autoComplete="tel" aria-invalid={invalid('phone')} />
-      <input name="pass" type={show ? 'text' : 'password'} placeholder={signup ? `رمز عبور (حداقل ${MIN_PASS.toLocaleString('fa-IR')} کاراکتر)` : 'رمز عبور'} aria-label="رمز عبور" autoComplete={signup ? 'new-password' : 'current-password'} autoCapitalize="none" spellCheck={false} aria-invalid={invalid('pass')} />
-      <label className="show"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} />نمایش رمز</label>
-      {error && <p className="err" role="alert">{error.message}</p>}
-      {error?.code === 'exists' && <button type="button" className="link" onClick={() => switchTo(false)}>ورود با همین شماره</button>}
-      <button className="main" disabled={busy}>{busy ? 'لطفاً صبر کنید…' : signup ? 'ایجاد حساب و ادامه' : 'ورود به حساب'}</button>
-    </form>
-  );
-}
 
 // جلوگیری از ارسال دوباره با دو بار کلیک
 function useOnce() {
@@ -226,11 +179,11 @@ export default function Modals() {
 
   return (
     <>
-      <dialog ref={ref} className="modal" onClose={close} onClick={(e) => e.target === ref.current && close()}>
+      <dialog ref={ref} className="modal" onClose={close} onClick={(e) => view !== 'auth' && e.target === ref.current && close()}>
         {view && (
           <>
             <div className="mh"><h3>{titles[view]}</h3><button type="button" onClick={close} aria-label="بستن">✕</button></div>
-            {view === 'auth' && <Auth onDone={() => setView(next)} />}
+            {view === 'auth' && <AuthForm onDone={() => setView(next)} />}
             {view === 'book' && user && <Booking {...props} />}
             {view === 'course' && user && <Course {...props} />}
             {view === 'mine' && user && <Mine {...props} />}

@@ -2,19 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { load, update } from '../../lib/store';
 import { slots, upcoming, status } from '../../lib/data';
 import { UserError, need } from '../../lib/errors';
-import { latin, normalizePhone, cleanName, checkLogin, checkSignup } from '../../lib/validate';
-import { who, startSession, endSession, needSecret, checkAdmin, hashPass, checkPass, attempt, clientIp } from '../../lib/auth';
+import { readSession, accountFor, checkOrigin } from '../../lib/security';
+import { actions, accountAction } from '../../lib/accounts';
 
 export const dynamic = 'force-dynamic';
 const live = (x) => ['pending', 'approved'].includes(x.status);
-const note = (s, to, text) => s.notes.unshift({ id: randomUUID(), to, text, read: false });
+const note = (s, to, text) => to && s.notes.unshift({ id: randomUUID(), to, text, read: false });
 const SERVER_ERROR = 'خطای سرور (معمولاً اتصال به پایگاه داده). کمی بعد دوباره امتحان کنید';
+const json = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
 // خطاهای قابل‌نمایش همان‌طور برمی‌گردند؛ بقیه فقط در لاگ سرور ثبت می‌شوند
 function fail(e) {
-  if (e instanceof UserError) return Response.json({ error: e.message, ...e.extra }, { status: 400 });
+  if (e instanceof UserError) return json({ error: e.message, ...e.extra }, 400);
   console.error(e);
-  return Response.json({ error: SERVER_ERROR }, { status: 503 });
+  return json({ error: SERVER_ERROR }, 503);
 }
 
 export async function GET() {
@@ -27,103 +28,84 @@ export async function GET() {
 
 async function state() {
   const s = await load();
-  const phone = await who('u');
-  const admin = await who('a');
-  const user = s.users.find((u) => u.phone === phone);
+  const user = accountFor(s, 'user', await readSession('user'));
+  const admin = accountFor(s, 'admin', await readSession('admin'));
   const taken = {}, seats = {};
   s.bookings.filter(live).forEach((b) => { const k = `${b.day} ${b.time}`; taken[k] = (taken[k] || 0) + 1; });
   s.enrolls.filter(live).forEach((e) => { seats[e.courseId] = (seats[e.courseId] || 0) + 1; });
   const { services, courses, hours, closed, cap } = s;
-  return Response.json({
+  return json({
     services, courses, hours, closed, cap, taken, seats,
-    user: user ? { name: user.name, phone } : null,
-    mine: user ? [...s.bookings, ...s.enrolls].filter((x) => x.phone === phone) : [],
-    notes: user ? s.notes.filter((n) => n.to === phone) : [],
-    admin: admin ? { bookings: s.bookings, enrolls: s.enrolls, notes: s.notes.filter((n) => n.to === 'admin') } : null,
+    // فقط فیلدهای لازم؛ رمز (حتی هش‌شده) هیچ‌وقت بیرون نمی‌رود
+    user: user ? { name: user.name, email: user.email, phone: user.phone } : null,
+    mine: user ? [...s.bookings, ...s.enrolls].filter((x) => x.uid === user.id) : [],
+    notes: user ? s.notes.filter((n) => n.to === user.id) : [],
+    admin: admin ? { me: { name: admin.name, email: admin.email }, bookings: s.bookings, enrolls: s.enrolls, notes: s.notes.filter((n) => n.to === 'admin') } : null,
   });
 }
 
 export async function POST(req) {
   try {
-    const b = await req.json().catch(() => null);
+    checkOrigin(req);
+    const text = await req.text();
+    need(text.length < 200_000, 'درخواست بیش از حد بزرگ است');
+    let b;
+    try { b = JSON.parse(text); } catch {}
     need(b && typeof b.action === 'string', 'درخواست نامعتبر است');
-    const phone = await who('u');
-    const admin = await who('a');
-    const ip = clientIp(req);
-    if (b.action === 'logout') await endSession(b.admin ? 'a' : 'u');
-    else if (b.action === 'adminLogin') {
-      const reset = attempt(`admin:${ip}`, 8);
-      need(checkAdmin(b.pass), 'رمز اشتباه است');
-      reset();
-      await startSession(req, 'a', 'admin');
-    } else if (b.action === 'signup') {
-      needSecret();
-      const data = { name: cleanName(b.name), phone: normalizePhone(b.phone), pass: latin(b.pass) };
-      const bad = checkSignup(data);
-      need(!bad, bad?.message, { field: bad?.field });
-      // سقف بالا، چون کاربران اینترنت موبایل ممکن است IP مشترک داشته باشند
-      attempt(`signup:${ip}`, 20);
-      const pass = await hashPass(data.pass);
-      await update((s) => {
-        need(!s.users.some((u) => u.phone === data.phone), 'این شماره قبلاً ثبت‌نام کرده است', { code: 'exists', field: 'phone' });
-        s.users.push({ name: data.name, phone: data.phone, pass });
-      });
-      await startSession(req, 'u', data.phone);
-    } else if (b.action === 'login') {
-      needSecret();
-      const data = { phone: normalizePhone(b.phone), pass: latin(b.pass) };
-      const bad = checkLogin(data);
-      need(!bad, bad?.message, { field: bad?.field });
-      const reset = attempt(`login:${ip}:${data.phone}`, 8);
-      const resetPhone = attempt(`login:${data.phone}`, 30);
-      const u = (await load()).users.find((x) => x.phone === data.phone);
-      need(u && (await checkPass(data.pass, u.pass)), 'شماره موبایل یا رمز عبور اشتباه است');
-      reset();
-      resetPhone();
-      await startSession(req, 'u', u.phone);
-    } else await update((s) => {
-      if (b.action === 'read') {
-        const to = b.admin ? admin : phone;
-        s.notes.forEach((n) => { if (n.to === to) n.read = true; });
-      } else if (b.action === 'settings') {
-        need(admin);
-        const { services, courses, hours, closed, cap } = b;
-        need([services, courses, hours, closed].every(Array.isArray) && hours.length === 7 && hours.every((h) => typeof h === 'string') && cap >= 1, 'اطلاعات نامعتبر است');
-        Object.assign(s, { services, courses, hours, closed, cap });
-      } else if (b.action === 'status') {
-        const item = [...s.bookings, ...s.enrolls].find((x) => x.id === b.id);
-        need(item && live(item), 'این مورد قبلاً بسته شده است');
-        const own = item.phone === phone && b.status === 'canceled';
-        need(own || (admin && ['approved', 'rejected'].includes(b.status)));
-        item.status = b.status;
-        note(s, own ? 'admin' : item.phone, `${item.title}${own ? ` (${item.name})` : ''}: ${status[b.status]}`);
-      } else {
-        const u = s.users.find((x) => x.phone === phone);
-        need(u, 'ابتدا وارد شوید');
-        let list, data;
-        if (b.action === 'book') {
-          const sv = s.services.find((x) => x.id === b.serviceId && x.active);
-          need(sv && upcoming(30).includes(b.day) && slots(s, b.day).includes(b.time), 'این زمان در دسترس نیست');
-          const same = s.bookings.filter((x) => live(x) && x.day === b.day && x.time === b.time);
-          need(!same.some((x) => x.phone === phone), 'برای این زمان قبلاً درخواست داده‌اید');
-          need(same.length < s.cap, 'این زمان پر شده است');
-          [list, data] = [s.bookings, { title: sv.name, price: sv.price, day: b.day, time: b.time }];
-        } else {
-          need(b.action === 'enroll');
-          const c = s.courses.find((x) => x.id === b.courseId && x.active);
-          need(c, 'دوره در دسترس نیست');
-          const joined = s.enrolls.filter((x) => live(x) && x.courseId === c.id);
-          need(!joined.some((x) => x.phone === phone), 'قبلاً ثبت‌نام کرده‌اید');
-          need(joined.length < c.capacity, 'ظرفیت تکمیل است');
-          [list, data] = [s.enrolls, { title: c.name, price: c.price, courseId: c.id }];
-        }
-        list.unshift({ id: randomUUID(), phone, name: u.name, status: 'pending', ...data });
-        note(s, 'admin', `درخواست جدید از ${u.name}: ${data.title}`);
-        note(s, phone, `${data.title}: ${status.pending}`);
-      }
-    });
-    return Response.json({ ok: true });
+    if (Object.hasOwn(actions, b.action)) await accountAction(req, b);
+    else await dataAction(b);
+    return json({ ok: true });
   } catch (e) {
     return fail(e);
   }
+}
+
+async function dataAction(b) {
+  const userSession = await readSession('user');
+  const adminSession = await readSession('admin');
+  // ناشناس‌ها اصلاً باعث نوشتن در پایگاه داده نمی‌شوند
+  need(userSession || adminSession, 'ابتدا وارد شوید');
+  await update((s) => {
+    const user = accountFor(s, 'user', userSession);
+    const admin = accountFor(s, 'admin', adminSession);
+    need(user || admin, 'ابتدا وارد شوید');
+    if (b.action === 'read') {
+      const to = b.admin ? admin && 'admin' : user?.id;
+      if (to) s.notes.forEach((n) => { if (n.to === to) n.read = true; });
+    } else if (b.action === 'settings') {
+      need(admin);
+      const { services, courses, hours, closed, cap } = b;
+      need([services, courses, hours, closed].every(Array.isArray) && hours.length === 7 && hours.every((h) => typeof h === 'string') && cap >= 1, 'اطلاعات نامعتبر است');
+      Object.assign(s, { services, courses, hours, closed, cap });
+    } else if (b.action === 'status') {
+      const item = [...s.bookings, ...s.enrolls].find((x) => x.id === b.id);
+      const own = Boolean(user && item && item.uid === user.id && b.status === 'canceled');
+      need(own || (admin && ['approved', 'rejected'].includes(b.status)));
+      need(item && live(item), 'این مورد قبلاً بسته شده است');
+      item.status = b.status;
+      note(s, own ? 'admin' : item.uid, `${item.title}${own ? ` (${item.name})` : ''}: ${status[b.status]}`);
+    } else {
+      need(user, 'ابتدا وارد شوید');
+      let list, data;
+      if (b.action === 'book') {
+        const sv = s.services.find((x) => x.id === b.serviceId && x.active);
+        need(sv && upcoming(30).includes(b.day) && slots(s, b.day).includes(b.time), 'این زمان در دسترس نیست');
+        const same = s.bookings.filter((x) => live(x) && x.day === b.day && x.time === b.time);
+        need(!same.some((x) => x.uid === user.id), 'برای این زمان قبلاً درخواست داده‌اید');
+        need(same.length < s.cap, 'این زمان پر شده است');
+        [list, data] = [s.bookings, { title: sv.name, price: sv.price, day: b.day, time: b.time }];
+      } else {
+        need(b.action === 'enroll');
+        const c = s.courses.find((x) => x.id === b.courseId && x.active);
+        need(c, 'دوره در دسترس نیست');
+        const joined = s.enrolls.filter((x) => live(x) && x.courseId === c.id);
+        need(!joined.some((x) => x.uid === user.id), 'قبلاً ثبت‌نام کرده‌اید');
+        need(joined.length < c.capacity, 'ظرفیت تکمیل است');
+        [list, data] = [s.enrolls, { title: c.name, price: c.price, courseId: c.id }];
+      }
+      list.unshift({ id: randomUUID(), uid: user.id, phone: user.phone, name: user.name, status: 'pending', ...data });
+      note(s, 'admin', `درخواست جدید از ${user.name}: ${data.title}`);
+      note(s, user.id, `${data.title}: ${status.pending}`);
+    }
+  });
 }
