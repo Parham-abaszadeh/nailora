@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { money, label, status, upcoming, slots } from '../lib/data';
+import Loader from './Loader';
 import { useDb, api, getDb } from '../lib/client';
 import AuthForm from './AuthForm';
 
@@ -44,13 +45,17 @@ function Booking({ db, user, go }) {
   const days = upcoming(30).filter((d) => slots(db, d).length).slice(0, 10);
   const save = () => once(() => api('book', { serviceId: picked, day, time }).then(() => setStep(3), (e) => setError(e.message)));
 
+  if (!db.ready) return <Loader text="در حال دریافت خدمات…" />;
+  if (step === 0 && (!db.services.length || !days.length)) return <div className="mb ok"><h4>نوبت‌دهی آنلاین هنوز فعال نشده است</h4><p className="hint">سالن در حال ثبت خدمات و ساعت کاری است؛ به‌زودی سر بزنید.</p></div>;
+
   if (step === 3) return <Done text="درخواست نوبت ثبت شد و منتظر تأیید سالن است" label="مشاهده در نوبت‌های من" onClick={() => go('mine')} />;
 
   return (
     <div className="mb">
-      {step === 0 && db.services.filter((s) => s.active).map((s) => (
+      {step === 0 && db.services.map((s) => (
         <Opt key={s.id} on={picked === s.id} onClick={() => setPicked(s.id)}>
-          <span>{s.name}<small>{s.minutes.toLocaleString('fa-IR')} دقیقه</small></span><em>{money(s.price)}</em>
+          {s.image && <img className="thumb" src={`/api/image/${s.image}`} alt="" />}
+          <span className="grow">{s.name}<small>{s.minutes.toLocaleString('fa-IR')} دقیقه</small></span><em>{money(s.price)}</em>
         </Opt>
       ))}
       {step === 1 && (
@@ -74,7 +79,7 @@ function Booking({ db, user, go }) {
       )}
       {error && <p className="err" role="alert">{error}</p>}
       <button type="button" className={step === 2 ? 'main dark' : 'main'} disabled={busy || (step === 0 && !service) || (step === 1 && !time)} onClick={() => (step === 2 ? save() : setStep(step + 1))}>
-        {step === 2 ? 'ثبت نهایی نوبت' : 'ادامه'}
+        {busy ? <><i className="spinner" />در حال ثبت…</> : step === 2 ? 'ثبت نهایی نوبت' : 'ادامه'}
       </button>
       {step > 0 && <button type="button" className="link" onClick={() => { setError(''); setStep(step - 1); }}>بازگشت</button>}
     </div>
@@ -87,7 +92,7 @@ function Course({ db, close }) {
   const [error, setError] = useState('');
   const [busy, once] = useOnce();
   if (done) return <Done text="درخواست ثبت‌نام ثبت شد و منتظر تأیید است" label="بستن" onClick={close} />;
-  const courses = db.courses.filter((c) => c.active).map((c) => ({
+  const courses = db.courses.map((c) => ({
     ...c,
     left: Math.max(0, c.capacity - (db.seats[c.id] || 0)),
     joined: db.mine.some((x) => x.courseId === c.id && ['pending', 'approved'].includes(x.status)),
@@ -98,7 +103,8 @@ function Course({ db, close }) {
     <div className="mb">
       {courses.map((c) => (
         <Opt key={c.id} on={chosen?.id === c.id} disabled={c.joined || !c.left} data-joined={c.joined || undefined} onClick={() => { setPicked(c.id); setError(''); }}>
-          <span>
+          {c.image && <img className="thumb" src={`/api/image/${c.image}`} alt="" />}
+          <span className="grow">
             {c.name}
             <small>{c.sessions.toLocaleString('fa-IR')} جلسه، {money(c.price)}</small>
             <small>{c.info} {c.start && `شروع: ${c.start}`}</small>
@@ -108,7 +114,7 @@ function Course({ db, close }) {
       ))}
       {!courses.length && <p className="hint">در حال حاضر دوره‌ای برای ثبت‌نام نیست.</p>}
       {error && <p className="err" role="alert">{error}</p>}
-      <button type="button" className="main" disabled={!chosen || busy} onClick={enroll}>{busy ? 'در حال ثبت…' : 'تأیید ثبت‌نام'}</button>
+      <button type="button" className="main" disabled={!chosen || busy} onClick={enroll}>{busy ? <><i className="spinner" />در حال ثبت…</> : 'تأیید ثبت‌نام'}</button>
     </div>
   );
 }
@@ -120,7 +126,7 @@ function Mine({ db, user, go, close }) {
       <b>{user.name}</b>
       {db.mine.map((x) => (
         <div className="opt" key={x.id}>
-          <span>{x.title}<small>{x.day && `${label(x.day)}، ${x.time} – `}{status[x.status]}</small></span>
+          <span>{x.title}<small>{x.day && `${label(x.day)}، ${x.time} – `}{status[x.status]}{x.paid > 0 && ` – پرداخت‌شده: ${money(x.paid)}`}</small></span>
           {['pending', 'approved'].includes(x.status) && <button type="button" className="link" onClick={() => confirm('لغو شود؟') && api('status', { id: x.id, status: 'canceled' }).catch(() => {})}>لغو</button>}
         </div>
       ))}
@@ -145,10 +151,10 @@ export default function Modals() {
 
   useEffect(() => {
     const onClick = (e) => {
-      const el = e.target.closest('[data-open],[data-soon]');
+      const el = e.target.closest('[data-open]');
       if (!el) return;
       e.preventDefault();
-      if (!el.dataset.open) return setToast('این بخش در مرحله بعد ساخته می‌شود');
+      if (!el.dataset.open) return;
       const target = el.dataset.open === 'account' ? 'mine' : el.dataset.open;
       setNext(target);
       setView(getDb().user ? target : 'auth');

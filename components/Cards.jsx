@@ -6,7 +6,7 @@ export default function Cards() {
         <div>
           <h3>معرفی سالن و خدمات</h3>
           <p>با ما بیشتر آشنا شوید</p>
-          <a className="btn ghost" href="#" data-soon>مشاهده بیشتر ←</a>
+          <a className="btn ghost" href="#about">مشاهده بیشتر ←</a>
         </div>
       </article>
       <article className="card tools">

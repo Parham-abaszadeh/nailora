@@ -1,123 +1,151 @@
 'use client';
 import { useEffect, useState } from 'react';
+import './admin.css';
 import { useDb, api } from '../../lib/client';
 import AuthForm from '../../components/AuthForm';
-import { money, label, status, weekdays, upcoming } from '../../lib/data';
+import Loader from '../../components/Loader';
+import Progress from '../../components/Progress';
+import Dashboard from '../../components/admin/Dashboard';
+import { Requests, Catalog, Courses, Hours } from '../../components/admin/Manage';
+import { Customers, Payments, Reports, Settings, Messages } from '../../components/admin/Business';
+import { Icon, fa } from '../../components/admin/ui';
+import { faDate, toFa } from '../../lib/data';
 
-const tabs = ['رزروها', 'دوره‌جویان', 'خدمات', 'دوره‌ها', 'ساعت کاری', 'اعلان‌ها'];
-const cols = {
-  services: [['name', 'نام'], ['minutes', 'مدت (دقیقه)', 'number'], ['price', 'قیمت (تومان)', 'number']],
-  courses: [['name', 'عنوان'], ['sessions', 'تعداد جلسات', 'number'], ['capacity', 'ظرفیت', 'number'], ['price', 'هزینه (تومان)', 'number'], ['start', 'تاریخ شروع'], ['info', 'توضیحات']],
+const PAGES = {
+  dashboard: ['داشبورد', 'داشبورد مدیریتی', 'آمار، درآمد، رزروها و درخواست‌های اخیر', 'home'],
+  bookings: ['رزروها', 'مدیریت رزروها', 'لیست نوبت‌ها، وضعیت و زمان‌بندی', 'calendar'],
+  customers: ['مشتریان', 'مدیریت مشتریان', 'پروفایل و سوابق مشتریان', 'users'],
+  services: ['خدمات', 'مدیریت خدمات', 'خدمات ناخن، تصاویر و قیمت‌ها', 'bag'],
+  courses: ['دوره‌ها و هنرجویان', 'دوره‌ها و هنرجویان', 'ثبت‌نام، تأیید و مدیریت دوره‌ها', 'cap'],
+  payments: ['پرداخت‌ها', 'مدیریت پرداخت‌ها', 'تراکنش‌ها و وضعیت پرداخت', 'wallet'],
+  reports: ['گزارش‌ها', 'گزارش‌ها و آمار', 'تحلیل درآمد و عملکرد سالن', 'chart'],
+  staff: ['کارکنان', 'کارکنان و ساعت کاری', 'مدیریت پرسنل و برنامه کاری', 'team'],
+  settings: ['تنظیمات', 'تنظیمات سایت', 'پیکربندی سایت و حساب مدیر', 'gear'],
+  messages: ['پیام‌ها', 'پیام‌ها', 'اعلان درخواست‌های جدید', 'chat'],
 };
-
-function Editor({ list, fields, onChange }) {
-  const set = (i, k, v) => onChange(list.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
-  return (
-    <>
-      {list.map((x, i) => (
-        <div className="box row" key={x.id}>
-          {fields.map(([k, title, type]) => (
-            <label key={k}>{title}<input type={type || 'text'} min="0" value={x[k] ?? ''} onChange={(e) => set(i, k, type ? +e.target.value : e.target.value)} /></label>
-          ))}
-          <label>فعال<input type="checkbox" checked={x.active} onChange={(e) => set(i, 'active', e.target.checked)} /></label>
-          <button onClick={() => confirm('حذف شود؟') && onChange(list.filter((_, j) => j !== i))}>حذف</button>
-        </div>
-      ))}
-      <button onClick={() => onChange([...list, { id: Date.now().toString(36), name: '', price: 0, minutes: 60, sessions: 1, capacity: 10, active: true }])}>افزودن مورد جدید</button>
-    </>
-  );
-}
+const MENU = Object.keys(PAGES).filter((k) => k !== 'messages');
 
 function Login({ db }) {
   return (
-    <main className="authcard">
-      <h2>ورود مدیر سالن</h2>
-      {db.ready ? <AuthForm role="admin" /> : <p className="hint">در حال بارگذاری…</p>}
-      {db.error && <p className="err" role="alert">{db.error}</p>}
-    </main>
+    <div className="ad-login">
+      <main className="authcard">
+        <div className="logo"><Icon name="lotus" />Nailora<small>Nail Salon &amp; Academy</small></div>
+        <h2>ورود مدیر سالن</h2>
+        <AuthForm role="admin" />
+        {db.error && <p className="err" role="alert">{db.error}</p>}
+      </main>
+    </div>
+  );
+}
+
+function Search({ admin, go }) {
+  const [q, setQ] = useState('');
+  const hits = q.trim().length < 2 ? [] : [
+    ...admin.customers.filter((c) => `${c.name} ${c.phone} ${c.email}`.includes(q)).map((c) => ({ key: c.id, text: c.name, sub: 'مشتری', to: ['customers', { id: c.id }] })),
+    ...admin.bookings.filter((x) => `${x.name} ${x.title} ${x.phone}`.includes(q)).map((x) => ({ key: x.id, text: `${x.name} — ${x.title}`, sub: 'نوبت', to: ['bookings', { id: x.id }] })),
+    ...admin.enrolls.filter((x) => `${x.name} ${x.title} ${x.phone}`.includes(q)).map((x) => ({ key: x.id, text: `${x.name} — ${x.title}`, sub: 'دوره', to: ['courses', { id: x.id, tab: 'students' }] })),
+  ].slice(0, 6);
+  return (
+    <div className="find">
+      <Icon name="search" />
+      <input placeholder="جستجو در پنل…" aria-label="جستجو در پنل" value={q} onChange={(e) => setQ(e.target.value)} />
+      {q.trim().length >= 2 && (
+        <div className="results">
+          {hits.map((h) => <button type="button" key={h.key} onClick={() => { setQ(''); go(...h.to); }}>{h.text}<small>{h.sub}</small></button>)}
+          {!hits.length && <p>چیزی پیدا نشد</p>}
+        </div>
+      )}
+    </div>
   );
 }
 
 export default function Admin() {
   const [db] = useDb();
-  const [tab, setTab] = useState(0);
-  const [draft, setDraft] = useState(null);
-  const [filter, setFilter] = useState('');
-  const [query, setQuery] = useState('');
-  const [msg, setMsg] = useState('');
-  const run = (action, data, ok = '') => api(action, data).then(() => setMsg(ok), (e) => setMsg(e.message));
+  const [view, setView] = useState({ page: 'dashboard', n: 0 });
+  const [menu, setMenu] = useState(false);
+  const [toast, setToast] = useState(null);
 
   useEffect(() => {
-    if (!db.admin || draft) return;
-    const { services, courses, hours, closed, cap } = db;
-    setDraft({ services, courses, hours, closed, cap });
-  }, [db, draft]);
+    const sync = () => { const page = location.hash.slice(1); setView((v) => ({ page: PAGES[page] ? page : 'dashboard', n: v.n + 1 })); };
+    sync();
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, []);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  const unread = db.admin?.notes.filter((n) => !n.read).length || 0;
+  useEffect(() => { if (view.page === 'messages' && unread) api('read', { admin: true }).catch(() => {}); }, [view.page, unread]);
 
-  if (!db.admin || !draft) return <Login db={db} />;
+  if (!db.ready) return <Loader page text="در حال بارگذاری پنل…" />;
+  if (!db.admin) return <><Progress /><Login db={db} /></>;
 
-  const set = (k, v) => { setDraft({ ...draft, [k]: v }); setMsg('تغییرات هنوز ذخیره نشده'); };
-  const { bookings, enrolls, notes } = db.admin;
-  const unread = notes.filter((n) => !n.read).length;
-  const all = [...bookings, ...enrolls];
-  const income = all.filter((x) => x.status === 'approved').reduce((sum, x) => sum + x.price, 0);
-  const rows = (tab === 0 ? bookings : enrolls).filter((r) => (!filter || r.status === filter) && `${r.name} ${r.phone}`.includes(query));
-  if (tab === 0) rows.sort((a, b) => `${a.day} ${a.time}`.localeCompare(`${b.day} ${b.time}`, 'fa'));
+  const admin = db.admin;
+  const go = (page, focus) => {
+    setView((v) => ({ page, focus, n: v.n + 1 }));
+    setMenu(false);
+    history.pushState(null, '', `#${page}`);
+    window.scrollTo(0, 0);
+  };
+  const act = async (action, data, ok) => {
+    try { await api(action, data); if (ok) setToast({ text: ok }); return true; } catch (e) { setToast({ text: e.message, bad: true }); return false; }
+  };
+  const logout = () => act('logout', { role: 'admin' });
+  const [, title, subtitle] = PAGES[view.page];
+  const props = { admin, db, act, api, go, focus: view.focus };
 
   return (
-    <main className="adm">
-      <div className="row"><h2>پنل مدیریت نایلورا</h2><span>{db.admin.me.name}</span><button onClick={() => run('logout', { role: 'admin' }).then(() => { setDraft(null); setMsg(''); })}>خروج</button></div>
-      <div className="box row">
-        <span>در انتظار تأیید: <b>{all.filter((x) => x.status === 'pending').length.toLocaleString('fa-IR')}</b></span>
-        <span>جمع مبلغ تأییدشده‌ها: <b>{money(income)}</b></span>
+    <div className="ad">
+      <Progress />
+      <div className="ad-main">
+        <div className="ad-top">
+          <button type="button" className="burger" aria-label="منو" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="menu" /></button>
+          <div className="brand"><Icon name="lotus" /><b>Nailora</b><small>Nail Salon &amp; Academy</small></div>
+          <span className="today"><Icon name="calendar" />امروز: {new Date().toLocaleDateString('fa-IR', { weekday: 'long', timeZone: 'Asia/Tehran' })} {faDate(new Date().toISOString())}</span>
+          <Search admin={admin} go={go} />
+          <button type="button" className="bell" aria-label={`پیام‌ها: ${toFa(unread)} خوانده‌نشده`} onClick={() => go('messages')}><Icon name="bell" />{unread > 0 && <i>{fa(unread)}</i>}</button>
+        </div>
+        {view.page !== 'dashboard' && <div className="ad-head"><h1>{title}</h1><p>{subtitle}</p></div>}
+        {/* key: هر بار رفتن به صفحه، وضعیت آن از نو ساخته می‌شود */}
+        <div className="ad-page" key={view.n}>
+          {view.page === 'dashboard' && <Dashboard {...props} />}
+          {view.page === 'bookings' && <Requests {...props} items={admin.bookings} focus={view.focus?.id} bookings />}
+          {view.page === 'customers' && <Customers {...props} />}
+          {view.page === 'services' && <Catalog {...props} kind="services" list={admin.services} />}
+          {view.page === 'courses' && <Courses {...props} />}
+          {view.page === 'payments' && <Payments {...props} />}
+          {view.page === 'reports' && <Reports {...props} />}
+          {view.page === 'staff' && <><Catalog {...props} kind="staff" list={admin.staff} /><Hours {...props} /></>}
+          {view.page === 'settings' && <Settings {...props} logout={logout} />}
+          {view.page === 'messages' && <Messages {...props} />}
+        </div>
       </div>
-      <div className="row">
-        {tabs.map((t, i) => (
-          <button key={t} aria-pressed={tab === i} onClick={() => { setTab(i); if (i === 5) run('read', { admin: true }); }}>
-            {t}{i === 5 && unread > 0 && ` (${unread.toLocaleString('fa-IR')})`}
-          </button>
+
+      <aside className={menu ? 'ad-side open' : 'ad-side'}>
+        <div className="logo"><Icon name="lotus" />Nailora<small>Nail Salon &amp; Academy</small></div>
+        <div className="ad-nav">
+          {MENU.map((k) => (
+            <button type="button" key={k} aria-current={view.page === k ? 'page' : undefined} onClick={() => go(k)}>
+              <Icon name={PAGES[k][3]} />{PAGES[k][0]}
+            </button>
+          ))}
+        </div>
+        <div className="me">
+          <span className="avatar">{admin.me.name.slice(0, 1)}</span>
+          <div><b>{admin.me.name}</b><small>مدیر کل</small></div>
+        </div>
+        <button type="button" className="out" onClick={logout}><Icon name="logout" />خروج</button>
+      </aside>
+      {menu && <button type="button" className="veil" aria-label="بستن منو" onClick={() => setMenu(false)} />}
+
+      <div className="ad-bottom">
+        {[['dashboard', 'خانه', 'home'], ['messages', 'پیام‌ها', 'chat'], ['settings', 'تنظیمات', 'gear']].map(([k, text, icon]) => (
+          <button type="button" key={k} aria-current={view.page === k ? 'page' : undefined} onClick={() => go(k)}><Icon name={icon} />{text}</button>
         ))}
       </div>
-      {tab < 2 && (
-        <>
-          <div className="row">
-            <input placeholder="جستجوی نام یا موبایل" value={query} onChange={(e) => setQuery(e.target.value)} />
-            <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="وضعیت">
-              <option value="">همه وضعیت‌ها</option>
-              {Object.entries(status).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
-          {rows.map((r) => (
-            <div className="box row" key={r.id}>
-              <b>{r.title}</b><span>{r.name}</span><a href={`tel:${r.phone}`}>{r.phone}</a>
-              {r.day && <span>{label(r.day)}، {r.time}</span>}
-              <span>{money(r.price)}</span><em>{status[r.status]}</em>
-              {r.status === 'pending' && <button className="save" onClick={() => run('status', { id: r.id, status: 'approved' })}>تأیید</button>}
-              {['pending', 'approved'].includes(r.status) && <button onClick={() => confirm('رد شود؟') && run('status', { id: r.id, status: 'rejected' })}>رد</button>}
-            </div>
-          ))}
-          {!rows.length && <p>موردی نیست.</p>}
-        </>
-      )}
-      {tab === 2 && <Editor list={draft.services} fields={cols.services} onChange={(v) => set('services', v)} />}
-      {tab === 3 && <Editor list={draft.courses} fields={cols.courses} onChange={(v) => set('courses', v)} />}
-      {tab === 4 && (
-        <>
-          <p>ساعت‌های قابل رزرو هر روز را با ویرگول جدا کنید. خالی یعنی تعطیل.</p>
-          {[6, 0, 1, 2, 3, 4, 5].map((i) => (
-            <label key={i}>{weekdays[i]}<input value={draft.hours[i]} placeholder="تعطیل" onChange={(e) => set('hours', draft.hours.map((h, j) => (j === i ? e.target.value : h)))} /></label>
-          ))}
-          <label>تعداد رزرو هم‌زمان در هر ساعت<input type="number" min="1" value={draft.cap} onChange={(e) => set('cap', +e.target.value)} /></label>
-          <p>تعطیلی خاص (روی روز بزنید):</p>
-          <div className="row">
-            {upcoming(30).map((d) => (
-              <button key={d} aria-pressed={draft.closed.includes(d)} onClick={() => set('closed', draft.closed.includes(d) ? draft.closed.filter((x) => x !== d) : [...draft.closed, d])}>{label(d)}</button>
-            ))}
-          </div>
-        </>
-      )}
-      {tab > 1 && tab < 5 && <button className="save" onClick={() => run('settings', draft, 'ذخیره شد')}>ذخیره تغییرات</button>}
-      {tab === 5 && notes.map((n) => <div className="box" key={n.id}>{n.text}</div>)}
-      <p role="status">{msg || db.error}</p>
-    </main>
+      {toast && <div className={toast.bad ? 'toast show bad' : 'toast show'} role="status">{toast.text}</div>}
+    </div>
   );
 }

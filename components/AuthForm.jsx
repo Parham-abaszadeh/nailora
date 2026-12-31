@@ -2,6 +2,8 @@
 // ورود، ثبت‌نام و فراموشی رمز؛ برای مشتری (role="user") و مدیر (role="admin")
 import { useEffect, useState } from 'react';
 import { api, getDb } from '../lib/client';
+import Loader from './Loader';
+import { toFa } from '../lib/data';
 import { latin, normalizeEmail, normalizePhone, checkEmail, checkProfile, checkNewPassword, checkCode, MIN_PASS } from '../lib/validate';
 
 const blank = { name: '', phone: '', email: '', adminCode: '', password: '', code: '' };
@@ -14,13 +16,24 @@ export default function AuthForm({ role = 'user', onDone }) {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [show, setShow] = useState(false);
-  const [wait, setWait] = useState(0);
+  const [entering, setEntering] = useState(false); // لودینگ تمام‌صفحه هنگام ورود
+  // زمان پایان اعتبار کد و مجاز شدن ارسال دوباره؛ از روی زمانی که سرور داده
+  const [deadline, setDeadline] = useState({ expires: 0, resend: 0 });
+  const [now, setNow] = useState(0);
 
   useEffect(() => {
-    if (wait <= 0) return;
-    const timer = setTimeout(() => setWait(wait - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [wait]);
+    if (!sent) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [sent, deadline]);
+
+  const left = (at) => Math.max(0, Math.ceil((at - (now || Date.now())) / 1000));
+  const life = left(deadline.expires);
+  const wait = left(deadline.resend);
+  const expired = sent && deadline.expires > 0 && life === 0;
+  const clock = toFa(`${String(Math.floor(life / 60)).padStart(2, '0')}:${String(life % 60).padStart(2, '0')}`);
+  const startClock = (t) => t.expiresIn > 0 && setDeadline({ expires: Date.now() + t.expiresIn, resend: Date.now() + (t.resendIn || 0) });
 
   const email = normalizeEmail(values.email);
   const password = latin(values.password);
@@ -54,21 +67,24 @@ export default function AuthForm({ role = 'user', onDone }) {
 
   const send = async (action, isStart) => {
     setBusy(true);
+    setEntering(!isStart);
     setError(null);
     try {
-      await api(action, { ...values, role, email, password, code });
+      const result = await api(action, { ...values, role, email, password, code });
       if (isStart) {
+        startClock(result);
+        setValues((v) => ({ ...v, code: '' }));
         setSent(true);
-        setWait(60);
       } else if (!getDb()[role]) {
         throw new Error(getDb().error || 'مرورگر نشست را ذخیره نکرد. کوکی‌ها را فعال کنید و دوباره وارد شوید');
       } else onDone?.();
     } catch (x) {
       // اگر کد همین الان فرستاده شده (مثلاً پنجره بسته و دوباره باز شده)، به مرحله کد برو
-      if (x.code === 'cooldown') setSent(true);
+      if (x.code === 'cooldown') { startClock(x); setSent(true); }
       setError({ message: x.message, field: x.field });
     } finally {
       setBusy(false);
+      setEntering(false);
     }
   };
 
@@ -91,13 +107,14 @@ export default function AuthForm({ role = 'user', onDone }) {
   const passwordField = (placeholder, autoComplete) => field('password', { type: show ? 'text' : 'password', placeholder, autoComplete, autoCapitalize: 'none', spellCheck: false, maxLength: 128, dir: 'ltr' });
   const emailField = () => field('email', { type: 'email', inputMode: 'email', placeholder: 'ایمیل (Gmail)', autoComplete: 'username', autoCapitalize: 'none', spellCheck: false, dir: 'ltr' });
 
-  const label = busy ? 'لطفاً صبر کنید…'
+  const label = busy ? <><i className="spinner" />لطفاً صبر کنید…</>
     : mode === 'login' ? 'ورود به حساب'
       : !sent ? 'ارسال کد به ایمیل'
         : mode === 'signup' ? 'تأیید و ساخت حساب' : 'ذخیره رمز جدید';
 
   return (
     <form className="mb" onSubmit={submit} method="post" noValidate>
+      {entering && <Loader overlay text={mode === 'login' ? 'در حال ورود به حساب…' : mode === 'signup' ? 'در حال ساخت حساب شما…' : 'در حال ذخیره رمز جدید…'} />}
       {mode === 'forgot' || sent ? (
         <b>{mode === 'signup' ? 'تأیید ایمیل و انتخاب رمز' : 'فراموشی رمز'}</b>
       ) : (
@@ -111,6 +128,9 @@ export default function AuthForm({ role = 'user', onDone }) {
         <>
           <p className="hint">ایمیلی به <bdi dir="ltr">{email}</bdi> فرستاده شد. کد ۶ رقمی آن را وارد کنید (پوشه Spam را هم ببینید).</p>
           {field('code', { placeholder: 'کد ۶ رقمی', inputMode: 'numeric', autoComplete: 'one-time-code', maxLength: 6, dir: 'ltr', className: 'code' })}
+          <p className={expired ? 'timer over' : 'timer'} role="timer">
+            {expired ? 'اعتبار کد تمام شد؛ کد جدید بگیرید' : deadline.expires ? <>اعتبار کد: <b dir="ltr">{clock}</b></> : null}
+          </p>
           {passwordField('رمز عبور جدید', 'new-password')}
           <small className="help">حداقل {MIN_PASS[role].toLocaleString('fa-IR')} کاراکتر، شامل حرف و عدد</small>
         </>
@@ -126,12 +146,12 @@ export default function AuthForm({ role = 'user', onDone }) {
 
       {(sent || mode === 'login') && <label className="show"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} />نمایش رمز</label>}
       {error && <p className="err" role="alert">{error.message}</p>}
-      <button className="main" disabled={busy}>{label}</button>
+      <button className="main" disabled={busy || expired}>{label}</button>
 
       {mode === 'login' && <button type="button" className="link" onClick={() => go('forgot')}>رمز را فراموش کرده‌ام</button>}
       {sent && (
         <button type="button" className="link" disabled={busy || wait > 0} onClick={() => send(startAction, true)}>
-          ارسال دوباره کد{wait > 0 && ` (${wait.toLocaleString('fa-IR')})`}
+          ارسال دوباره کد{wait > 0 && ` (${wait.toLocaleString('fa-IR')} ثانیه)`}
         </button>
       )}
       {sent && <button type="button" className="link" onClick={() => go(mode)}>ویرایش اطلاعات</button>}

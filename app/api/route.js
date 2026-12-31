@@ -4,6 +4,7 @@ import { slots, upcoming, status } from '../../lib/data';
 import { UserError, need } from '../../lib/errors';
 import { readSession, accountFor, checkOrigin } from '../../lib/security';
 import { actions, accountAction } from '../../lib/accounts';
+import { adminActions, adminAction } from '../../lib/admin';
 
 export const dynamic = 'force-dynamic';
 const live = (x) => ['pending', 'approved'].includes(x.status);
@@ -33,14 +34,20 @@ async function state() {
   const taken = {}, seats = {};
   s.bookings.filter(live).forEach((b) => { const k = `${b.day} ${b.time}`; taken[k] = (taken[k] || 0) + 1; });
   s.enrolls.filter(live).forEach((e) => { seats[e.courseId] = (seats[e.courseId] || 0) + 1; });
-  const { services, courses, hours, closed, cap } = s;
+  const { hours, closed, cap, salon } = s;
+  const paid = (x) => s.payments.filter((p) => p.ref === x.id).reduce((sum, p) => sum + p.amount, 0);
   return json({
-    services, courses, hours, closed, cap, taken, seats,
+    services: s.services.filter((x) => x.active), courses: s.courses.filter((x) => x.active), hours, closed, cap, salon, taken, seats,
     // فقط فیلدهای لازم؛ رمز (حتی هش‌شده) هیچ‌وقت بیرون نمی‌رود
     user: user ? { name: user.name, email: user.email, phone: user.phone } : null,
-    mine: user ? [...s.bookings, ...s.enrolls].filter((x) => x.uid === user.id) : [],
+    mine: user ? [...s.bookings, ...s.enrolls].filter((x) => x.uid === user.id).map((x) => ({ ...x, paid: paid(x) })) : [],
     notes: user ? s.notes.filter((n) => n.to === user.id) : [],
-    admin: admin ? { me: { name: admin.name, email: admin.email }, bookings: s.bookings, enrolls: s.enrolls, notes: s.notes.filter((n) => n.to === 'admin') } : null,
+    admin: admin ? {
+      me: { name: admin.name, email: admin.email },
+      services: s.services, courses: s.courses, staff: s.staff, payments: s.payments,
+      customers: s.users.filter((u) => u.id).map(({ id, name, email, phone, createdAt }) => ({ id, name, email, phone, createdAt })),
+      bookings: s.bookings, enrolls: s.enrolls, notes: s.notes.filter((n) => n.to === 'admin').slice(0, 100),
+    } : null,
   });
 }
 
@@ -48,13 +55,15 @@ export async function POST(req) {
   try {
     checkOrigin(req);
     const text = await req.text();
-    need(text.length < 200_000, 'درخواست بیش از حد بزرگ است');
+    need(text.length < 600_000, 'درخواست بیش از حد بزرگ است'); // سقف برای تصویرهای مدیر
     let b;
     try { b = JSON.parse(text); } catch {}
     need(b && typeof b.action === 'string', 'درخواست نامعتبر است');
-    if (Object.hasOwn(actions, b.action)) await accountAction(req, b);
+    let result;
+    if (Object.hasOwn(actions, b.action)) result = await accountAction(req, b);
+    else if (adminActions.includes(b.action)) await adminAction(b, await readSession('admin'));
     else await dataAction(b);
-    return json({ ok: true });
+    return json({ ok: true, ...result });
   } catch (e) {
     return fail(e);
   }
@@ -72,11 +81,6 @@ async function dataAction(b) {
     if (b.action === 'read') {
       const to = b.admin ? admin && 'admin' : user?.id;
       if (to) s.notes.forEach((n) => { if (n.to === to) n.read = true; });
-    } else if (b.action === 'settings') {
-      need(admin);
-      const { services, courses, hours, closed, cap } = b;
-      need([services, courses, hours, closed].every(Array.isArray) && hours.length === 7 && hours.every((h) => typeof h === 'string') && cap >= 1, 'اطلاعات نامعتبر است');
-      Object.assign(s, { services, courses, hours, closed, cap });
     } else if (b.action === 'status') {
       const item = [...s.bookings, ...s.enrolls].find((x) => x.id === b.id);
       const own = Boolean(user && item && item.uid === user.id && b.status === 'canceled');
@@ -103,7 +107,7 @@ async function dataAction(b) {
         need(joined.length < c.capacity, 'ظرفیت تکمیل است');
         [list, data] = [s.enrolls, { title: c.name, price: c.price, courseId: c.id }];
       }
-      list.unshift({ id: randomUUID(), uid: user.id, phone: user.phone, name: user.name, status: 'pending', ...data });
+      list.unshift({ id: randomUUID(), createdAt: new Date().toISOString(), uid: user.id, phone: user.phone, name: user.name, status: 'pending', ...data });
       note(s, 'admin', `درخواست جدید از ${user.name}: ${data.title}`);
       note(s, user.id, `${data.title}: ${status.pending}`);
     }
