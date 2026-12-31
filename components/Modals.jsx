@@ -8,7 +8,13 @@ import AuthForm from './AuthForm';
 export function AccountButton() {
   const [db, user] = useDb();
   const unread = db.notes.filter((n) => !n.read).length;
-  return <a className="btn ghost account" href="#" data-open="account">{user ? user.name : 'ورود / ثبت نام'}{unread > 0 && ` (${unread.toLocaleString('fa-IR')})`}</a>;
+  return (
+    <a className="account" href="#" data-open="account" aria-label={user ? `حساب کاربری ${user.name}` : 'ورود یا ثبت نام'}>
+      <i><svg aria-hidden="true"><use href={user ? '#ic-user' : '#ic-userplus'} /></svg></i>
+      <span>{user ? user.name : 'ورود / ثبت نام'}</span>
+      {unread > 0 && <em>{unread.toLocaleString('fa-IR')}</em>}
+    </a>
+  );
 }
 
 const Opt = ({ on, ...props }) => <button type="button" className="opt" aria-pressed={on} {...props} />;

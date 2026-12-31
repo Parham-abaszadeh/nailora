@@ -11,6 +11,8 @@ export default function Icons() {
 <symbol id="bottle" viewBox="0 0 24 24"><path d="M10 3h4v7h-4zM7 10h10l1 3v8H6v-8z"/></symbol>
 <symbol id="nail" viewBox="0 0 24 24"><path d="M7 21V9c0-8 10-8 10 0v12M9 13V9c0-5 6-5 6 0v4c-2 1-4 1-6 0"/></symbol>
 <symbol id="hand" viewBox="0 0 24 24"><path d="M8 13V6a1.500 1.500 0 013 0v5-7a1.500 1.500 0 013 0v7-5a1.500 1.500 0 013 0v9c0 8-9 8-11 3l-3-6c1-2 3-1 5 2"/></symbol>
+<symbol id="ic-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.400 3.600-7 8-7s8 2.600 8 7"/></symbol>
+<symbol id="ic-userplus" viewBox="0 0 24 24"><circle cx="10" cy="8" r="4"/><path d="M2.500 21c0-4.400 3.300-7 7.500-7 1.700 0 3.200.400 4.500 1.200M18.500 12v7M15 15.500h7"/></symbol>
 <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16 16l5 5"/></symbol>
 </svg>
     </>

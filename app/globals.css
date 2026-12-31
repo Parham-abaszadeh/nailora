@@ -57,7 +57,15 @@ li i{width:50px;height:50px;font-size:20px}
 .salon{justify-content:flex-start}.card.salon img{right:auto;left:0;width:64%;-webkit-mask:linear-gradient(to right,#000 55%,#0000);mask:linear-gradient(to right,#000 55%,#0000)}
 .card.tools img{width:52%}
 #services ul{grid-template-columns:1fr 1fr;gap:12px}#services li{padding:10px 8px 14px}}
-@media(max-width:1120px){header>.account{display:inline-flex;padding:8px 14px;font-size:12px}}
+/* دکمه حساب کاربری */
+.account{position:relative;display:inline-flex;align-items:center;gap:9px;padding:5px 5px 5px 16px;border-radius:40px;background:#fff;border:1px solid #f5cddd;box-shadow:0 6px 18px #d9437c26;font-size:13px;font-weight:700;white-space:nowrap;transition:transform .2s,box-shadow .2s}
+.account:hover{transform:translateY(-2px);box-shadow:0 10px 24px #d9437c40}.account:active{transform:scale(.96)}
+.account i{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#ff7fb0,#b8326a);color:#fff;font-size:15px}
+.account i svg{stroke-width:2}
+.account span{max-width:9em;overflow:hidden;text-overflow:ellipsis}
+.account em{position:absolute;top:-6px;right:-4px;min-width:19px;height:19px;padding:0 4px;border:2px solid #fff;border-radius:10px;background:#e0245e;color:#fff;font-size:11px;font-style:normal;line-height:15px;text-align:center}
+@media(max-width:1120px){header{gap:10px}header>.account{margin-left:auto}}
+@media(max-width:350px){.account{padding:4px}.account span{display:none}}
 dialog.modal{margin:auto;border:0;width:min(440px,100% - 24px);max-height:calc(100dvh - 32px);overflow:auto;border-radius:28px;background:#fff;color:var(--ink);box-shadow:0 30px 80px #3a102840}
 dialog::backdrop{background:#2a1f2699;backdrop-filter:blur(8px)}
 .mh{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;padding:16px 22px;background:#fdf2f6;border-bottom:1px solid #f5e1e9}.mh h3{font-size:17px}
